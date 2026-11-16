@@ -14,10 +14,13 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | task-tracker `sim/run.ts` | user02/04/05/06：Codex `gpt-5.6-*`；Owner：Claude `claude-sonnet-5-5`，fallback Codex `gpt-5.6-sol` | CLI | 未查證 | 程式碼已查證；官方淘汰狀態待對應 CLI 文件確認 | 既有 `sim/run.test.ts` route assertions；本 task 不改 code | 未查證（此路由不由前端選擇） | 未查證；無已核實第三方案例 |
 | task-tracker `src/agent.ts` | Owner `claude-sonnet-5-5` / `gpt-5.6-sol`；members `gpt-5.6-sol/terra/luna` | production adapter／CLI route | 未查證 | 程式碼已查證；官方淘汰狀態未查證 | production tests 只驗 route wiring，未見公告自動核對 | 未查證（未見前端模型選擇） | 未查證；無已核實第三方案例 |
+| task-tracker `sim/production/runner.ts` | Owner 預設 `gpt-5.6-sol`（`SIM_PROD_OWNER_MODEL` 可覆寫）；member 預設 `gpt-5.6-terra`（`SIM_PROD_MEMBER_MODEL` 可覆寫） | production Codex CLI；實際部署是否設定 env 覆寫未查證 | 未查證 | 程式碼已查證；官方淘汰狀態與部署 env 未查證 | production tests 只驗 route wiring，未見公告自動核對 | 未查證（未見前端模型選擇） | 未查證；無已核實第三方案例 |
 | local-rag-gateway | `nomic-embed-text`、`qwen2.5:7b-instruct-q5_K_M` | Ollama 本機 HTTP | 未查證 | repo 設定已查證；非三家雲端淘汰頁範圍 | 無模型淘汰驗收 | 未查證 | 未查證；無已核實第三方案例 |
 | job-risk-radar | `OLLAMA_MODEL || gemma4:e4b` | Ollama 本機 HTTP | 未查證 | repo 程式碼已查證；非三家雲端淘汰頁範圍 | 無模型淘汰驗收 | 未查證 | 未查證；無已核實第三方案例 |
 
 「來源與實際行為不一致」欄只接受已知第三方案例及其連結；本輪沒有查到可核實案例，因此不把測試缺口寫成案例。
+
+補充：production／Goal 路由也可能由資料庫 `agents.primary_model`／`fallback_model` 設定；`src/agent.ts` 定義欄位，`sim/goalCoordinator.ts:118` 讀取 Owner route。因此程式碼 grep 看不到正式環境實際使用的 ID；本輪未唯讀查詢正式 `agents` 表，該值未查證。
 
 ## 既有文件對照
 
@@ -135,7 +138,7 @@ rg -n -i --hidden --glob '!**/node_modules/**' --glob '!**/.git/**' \
 /home/hom/services/openclaw-clone/src/infra/provider-usage.test.ts:360:          buckets: [{ modelId: "gemini-2.5-pro", remainingFraction: 0.6 }],
 ```
 
-因此本次盤點範圍內有其他 repo 的 Gemini 2.5 字串，但沒有 task-tracker 的 Gemini 2.5 正式 route；命中項包含測試、文件與模型選擇程式，未在本 task 進一步判定其部署狀態。現有 task-tracker tests 不能抓到這些 repo 的靜默改導向。
+因此目前只能說：本次盤點範圍內有其他 repo 的 Gemini 2.5 字串，但沒有找到 task-tracker 寫死的 Gemini 2.5 正式 route；這不代表 task-tracker 完全沒用 Google 模型，`agy` adapter 與 `Gemini 3.7 Flash (High)` 出現在 `src/agent.test.ts` 與 `sim/run.test.ts` 的路由／呼叫斷言中。命中項包含測試、文件與模型選擇程式，未在本 task 進一步判定其部署狀態。現有 task-tracker tests 不能抓到其他 repo 的靜默改導向。
 
 下一個最小重評條件：正式模型 route 變更、供應商公告指定既有 ID、CLI／adapter 回報 unknown model，或季度盤點到期。屆時應先補「ID → 呼叫方式 → 官方狀態 → 行為回歸」對照，再決定是否開實作 task。
 
