@@ -1335,6 +1335,6 @@ if (require.main === module) {
   if (process.env.TASK_TRACKER_DISABLE_LISTEN !== '1') {
     const PORT = Number(process.env.PORT ?? 3000);
     const server = createAppServer();
-    server.listen(PORT, () => console.log(`http://localhost:${PORT}`));
+    server.listen(PORT, '127.0.0.1', () => console.log(`http://localhost:${PORT}`));
   }
 }
