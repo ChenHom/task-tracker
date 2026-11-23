@@ -24,18 +24,26 @@ systemctl --user reload task-tracker.service
 ## Autodeploy
 
 `sim-autodeploy.path` watches the local `master` ref; on change it runs `sim-autodeploy.sh`
-(waits for any in-flight sim sweep, re-reads the target revision, `npm run build`, restarts
-the service, then verifies `/api/health` `rev` matches that target). If `master` advances
-during build or restart, it retries up to three times. Build failure, persistent revision
-churn, or readback mismatch notifies Discord via `sim/notify-human.sh` and leaves the old
-version running.
+(waits for any in-flight sim sweep, backs up existing `dist/`, verifies a clean worktree,
+runs `npm run lint` and `npm run build`, restarts `task-tracker.service`, then polls
+`/api/health` until `status === "ok"`, `db === true`, and `rev` matches `git rev-parse master`).
+If `master` advances during build or restart, it retries up to three times. Dirty worktrees,
+lint failures, build failures, persistent revision churn, or readback mismatches notify Discord
+via `sim/notify-human.sh`. On build or readback failure, `sim-autodeploy.sh` automatically
+restores the backed-up `dist/` (and restarts `task-tracker.service` on post-restart mismatch)
+instead of leaving an unverified build live.
+
+The live `deploy/sim-autodeploy.service` unit runs under the systemd sandbox directives
+promoted from `sim-autodeploy-pilot.service` (`NoNewPrivileges=true`, `ProtectSystem=strict`,
+`PrivateTmp=true`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `ReadWritePaths`),
+with `/home/hom/.local/bin` in `PATH` (for `openclaw`) and `npm_config_cache=/tmp/sim-autodeploy-npm-cache`.
 
 Pilot copy:
 
-`deploy/sim-autodeploy-pilot.service` is a dry-run sandbox copy. It keeps the same repo
-build path, but writes to `~/.local/state/sim-autodeploy-pilot` and sets
-`SIM_AUTODEPLOY_SKIP_RESTART=1`, so it can exercise the build, user-bus read-only check,
-and local health readback without restarting the live `task-tracker.service`.
+`deploy/sim-autodeploy-pilot.service` is the matching dry-run sandbox copy. It keeps the same
+repo build path and sandbox hardening, but writes to `~/.local/state/sim-autodeploy-pilot`
+and sets `SIM_AUTODEPLOY_SKIP_RESTART=1`, so it can exercise the clean-worktree check, lint,
+build, user-bus read-only check, and local health readback without restarting `task-tracker.service`.
 Treat it as manual-start only; do not enable it alongside the live autodeploy path.
 
 Install/update:
