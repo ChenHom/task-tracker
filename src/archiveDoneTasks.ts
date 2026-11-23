@@ -2,13 +2,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import { db } from './db';
 import { archiveTask, registerTaskProjections } from './task';
 import { getUserIdByEmail } from './auth';
-import { MAIN_OWNER_EMAIL, MAIN_WORKSPACE_ID } from './mainWorkspacePolicy';
+import { MAIN_WORKSPACE_ID } from './mainWorkspacePolicy';
+import { getProfile } from './profile';
 
 const ARCHIVE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Archives tasks that have continuously remained Done for at least seven days. */
 export function archiveDoneTasks(database: DatabaseSync = db, now = new Date()): number {
   const cutoff = new Date(now.getTime() - ARCHIVE_AFTER_MS).toISOString();
+  const mainOwnerEmail = getProfile().mainOwnerEmail;
   const taskIds = database
     .prepare(
       `SELECT t.task_id, t.workspace_id
@@ -21,10 +23,10 @@ export function archiveDoneTasks(database: DatabaseSync = db, now = new Date()):
   let archived = 0;
   for (const { task_id: taskId, workspace_id: workspaceId } of taskIds) {
     const actorId = workspaceId === MAIN_WORKSPACE_ID
-      ? getUserIdByEmail(MAIN_OWNER_EMAIL, database)
+      ? getUserIdByEmail(mainOwnerEmail, database)
       : 'task-archive-sweeper';
     if (!actorId) {
-      console.error(`archive ${taskId} 略過：主工作區找不到 ${MAIN_OWNER_EMAIL}`);
+      console.error(`archive ${taskId} 略過：主工作區找不到 ${mainOwnerEmail}`);
       continue;
     }
     try {

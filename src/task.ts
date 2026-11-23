@@ -6,7 +6,8 @@ import { buildMetadata as meta } from './requestContext';
 import { getWorkspaceStatus } from './workspace';
 import { getMemberRole, getMembershipStatus, hasPermission, inviteMember } from './member';
 import { getUserIdByEmail } from './auth';
-import { MAIN_DISCUSSION_PREFIX, MAIN_OWNER_EMAIL, MAIN_POLICY_TITLE, MAIN_WORKSPACE_ID } from './mainWorkspacePolicy';
+import { MAIN_DISCUSSION_PREFIX, MAIN_POLICY_TITLE, MAIN_WORKSPACE_ID } from './mainWorkspacePolicy';
+import { getProfile } from './profile';
 import {
   resolveMainDiscussionConclusion,
   type MainDiscussionConcludedPayload,
@@ -176,8 +177,9 @@ export function createTask(actorId: string, workspaceId: string, input: CreateTa
   const isMainDiscussion = workspaceId === MAIN_WORKSPACE_ID && title !== MAIN_POLICY_TITLE;
 
   if (workspaceId === MAIN_WORKSPACE_ID && title === MAIN_POLICY_TITLE) {
-    if (actorId !== getUserIdByEmail(MAIN_OWNER_EMAIL, database)) {
-      throw new CommandError('只有 user01 可以建立主工作區規則 task');
+    const profile = getProfile();
+    if (actorId !== getUserIdByEmail(profile.mainOwnerEmail, database)) {
+      throw new CommandError(`只有 ${profile.mainOwnerLabel} 可以建立主工作區規則 task`);
     }
     const existing = database
       .prepare('SELECT 1 FROM tasks_read_model WHERE workspace_id = ? AND title = ? AND status <> ? LIMIT 1')
@@ -242,8 +244,9 @@ export function changeTaskStatus(
 
   if (getTaskWorkspaceId(taskId, database) === MAIN_WORKSPACE_ID) {
     const task = getTask(taskId, database)!;
-    const ownerId = getUserIdByEmail(MAIN_OWNER_EMAIL, database);
-    if (actorId !== ownerId) throw new CommandError('只有 user01 可以改變主工作區 task 狀態');
+    const profile = getProfile();
+    const ownerId = getUserIdByEmail(profile.mainOwnerEmail, database);
+    if (actorId !== ownerId) throw new CommandError(`只有 ${profile.mainOwnerLabel} 可以改變主工作區 task 狀態`);
     if (task.title === MAIN_POLICY_TITLE) throw new CommandError('主工作區規則 task 不使用討論收尾流程');
     if (state.status !== 'Todo' || target !== 'Done') {
       throw new CommandError(`主工作區討論只允許 Todo → Done：${state.status} → ${target}`);
@@ -268,8 +271,9 @@ export function normalizeMainDiscussion(actorId: string, taskId: string, databas
   if (!task || task.workspace_id !== MAIN_WORKSPACE_ID || task.title === MAIN_POLICY_TITLE || task.status === 'Archived') {
     throw new CommandError('不是可正規化的主工作區 task');
   }
-  if (actorId !== getUserIdByEmail(MAIN_OWNER_EMAIL, database)) {
-    throw new CommandError('只有 user01 可以正規化主工作區 task');
+  const profile = getProfile();
+  if (actorId !== getUserIdByEmail(profile.mainOwnerEmail, database)) {
+    throw new CommandError(`只有 ${profile.mainOwnerLabel} 可以正規化主工作區 task`);
   }
 
   const title = task.title.startsWith(MAIN_DISCUSSION_PREFIX) ? task.title : `${MAIN_DISCUSSION_PREFIX} ${task.title}`;
@@ -373,11 +377,12 @@ export function moveTask(actorId: string, taskId: string, targetWorkspaceId: str
 
 export function archiveTask(actorId: string, taskId: string, database = db): void {
   const { version } = loadEditableTask(taskId, database); // 已 archived / deleted 都會被擋
+  const profile = getProfile();
   if (
     getTaskWorkspaceId(taskId, database) === MAIN_WORKSPACE_ID
-    && actorId !== getUserIdByEmail(MAIN_OWNER_EMAIL, database)
+    && actorId !== getUserIdByEmail(profile.mainOwnerEmail, database)
   ) {
-    throw new CommandError('只有 user01 可以改變主工作區 task 狀態');
+    throw new CommandError(`只有 ${profile.mainOwnerLabel} 可以改變主工作區 task 狀態`);
   }
   const append = database.isTransaction ? appendEventInTransaction : appendEvent;
   append('Task', taskId, version, 'task.archived', {}, meta(actorId), database);

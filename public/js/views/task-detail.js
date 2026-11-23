@@ -52,8 +52,9 @@ export async function openTaskDetailModal(taskId, {
     return;
   }
 
+  const mainOwnerEmail = state.mainOwnerEmail || MAIN_OWNER_EMAIL;
   const canManageTask = hasRole(currentRole, 'Member')
-    && (!isMainWorkspace || state.userEmail === MAIN_OWNER_EMAIL);
+    && (!isMainWorkspace || state.userEmail === mainOwnerEmail);
   // 附件權限與 task 屬性管理（狀態／優先度／指派／截止日）分開判斷：
   // 後端 ACCESS_ROLE.writeAttachment 只要求 Member，不受主工作區僅 Owner 可管理屬性的限制。
   const canWriteAttachment = hasRole(currentRole, 'Member');
@@ -731,7 +732,7 @@ export async function openTaskDetailModal(taskId, {
     const btn = el('button', { type: 'button', class: 'status-change-btn' }, text);
     btn.onclick = async () => {
       // 限制：切換至 Doing 時，必須有負責人
-      if (status === 'Doing' && !(isMainWorkspace && state.userEmail === MAIN_OWNER_EMAIL)) {
+      if (status === 'Doing' && !(isMainWorkspace && state.userEmail === mainOwnerEmail)) {
         const t = cachedTasks.find(x => x.task_id === taskId);
         if (t && !t.assignee_id) {
           alert('錯誤：切換至 Doing 狀態前，必須先指派負責人！');

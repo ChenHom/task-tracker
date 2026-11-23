@@ -4,6 +4,16 @@ import { api } from '../api.js';
 import { state, hasRole } from '../state.js';
 import { el, requireWorkspace, showError } from '../utils.js';
 
+const SPECIALTY_LABELS = {
+  orchestrator: '主控統籌',
+  implementer: '實作',
+  qa: 'QA',
+  knowledge: '知識管理',
+  general: '一般',
+};
+
+const EFFORT_OPTIONS = ['', 'low', 'medium', 'high', 'xhigh', 'max'];
+
 export const AgentsView = {
   async render(container) {
     if (!requireWorkspace(container)) return;
@@ -19,8 +29,18 @@ export const AgentsView = {
       const canManage = hasRole(role, 'Admin');
       for (const agent of agents) {
         const card = el('article', { class: 'sketch-box agent-card' });
-        card.appendChild(el('h3', {}, `${agent.name} · ${agent.role}`));
-        card.appendChild(el('p', {}, JSON.parse(agent.skill_profile_json).summary));
+        const skillProfile = JSON.parse(agent.skill_profile_json || '{}');
+        const specialtyLabel = SPECIALTY_LABELS[agent.specialty] || agent.specialty || '';
+        const title = el('h3', {}, `${agent.name} · ${agent.role}`);
+        if (specialtyLabel) {
+          title.appendChild(document.createTextNode(' '));
+          title.appendChild(el('span', { class: 'badge' }, specialtyLabel));
+        }
+        card.appendChild(title);
+        card.appendChild(el('p', {}, skillProfile.summary || ''));
+        if (skillProfile.knowledgeSource?.type === 'external_rag') {
+          card.appendChild(el('p', { class: 'muted' }, '文件層: 外部 RAG（透過 skill 查詢，保留來源與版本）'));
+        }
         const status = el('select', { 'aria-label': `${agent.name} 狀態` });
         status.disabled = !canManage;
         ['active', 'paused', 'error'].forEach(value => { const option = el('option', { value }, value); option.selected = agent.status === value; status.appendChild(option); });
@@ -38,6 +58,14 @@ export const AgentsView = {
         const fallbackModel = el('input', { value: agent.fallback_model || '', 'aria-label': `${agent.name} fallback model` });
         primaryModel.disabled = fallbackModel.disabled = !canManage;
         const primary = el('label', {}, 'Primary '); primary.append(primaryAdapter, primaryModel); card.appendChild(primary);
+        const effortSelect = el('select', { 'aria-label': `${agent.name} effort` });
+        effortSelect.disabled = !canManage;
+        for (const val of EFFORT_OPTIONS) {
+          const opt = el('option', { value: val }, val || 'CLI 預設');
+          opt.selected = (agent.effort || '') === val;
+          effortSelect.appendChild(opt);
+        }
+        const effortLabel = el('label', {}, 'Effort '); effortLabel.append(effortSelect); card.appendChild(effortLabel);
         const fallback = el('label', {}, 'Fallback '); fallback.append(fallbackAdapter, fallbackModel); card.appendChild(fallback);
         if (canManage) {
           const save = el('button', { type: 'button' }, '儲存 Agent 設定');
@@ -47,6 +75,7 @@ export const AgentsView = {
                 status: status.value,
                 primaryAdapter: primaryAdapter.value,
                 primaryModel: primaryModel.value,
+                effort: effortSelect.value || null,
                 fallbackAdapter: fallbackAdapter.value || null,
                 fallbackModel: fallbackAdapter.value ? fallbackModel.value : null,
               } });

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.task-tracker.archive-done</string>
+  <key>WorkingDirectory</key>
+  <string>__REPO_DIR__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE_BIN__</string>
+    <string>dist/archiveDoneTasks.js</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>TASK_TRACKER_PROFILE</key>
+    <string>orchestrator</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>15</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__LOG_DIR__/task-tracker-archive.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_DIR__/task-tracker-archive.err.log</string>
+</dict>
+</plist>

@@ -4,6 +4,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import { db } from './db';
 import { getUserIdByEmail } from './auth';
 import { CommandError } from './eventStore';
+import {
+  AGENT_SPECIALTIES,
+  getProfile,
+  type AgentSpecialty,
+  type RuntimeProfile,
+} from './profile';
+
+export { AGENT_SPECIALTIES, type AgentSpecialty };
 
 export type AgentRole = 'owner' | 'member';
 export type AgentStatus = 'active' | 'paused' | 'error';
@@ -18,6 +26,7 @@ export interface AgentRow {
   email: string;
   name: string;
   role: AgentRole;
+  specialty: AgentSpecialty;
   skill_profile_json: string;
   repo_access_json: string;
   primary_adapter: AgentAdapterName;
@@ -30,52 +39,6 @@ export interface AgentRow {
   updated_at: string;
 }
 
-interface AgentDefinition {
-  email: string;
-  name: string;
-  role: AgentRole;
-  summary: string;
-  skills: string[];
-  primaryAdapter: AgentAdapterName;
-  primaryModel: string;
-  fallbackAdapter?: AgentAdapterName;
-  fallbackModel?: string;
-}
-
-const DEFINITIONS: readonly AgentDefinition[] = [
-  {
-    email: 'user01@test.local', name: '阿哲', role: 'owner',
-    summary: 'Goal scoping, synthesis, review and delivery decisions', skills: ['planning', 'review', 'delivery'],
-    primaryAdapter: 'claude', primaryModel: 'claude-sonnet-5-5',
-    fallbackAdapter: 'codex', fallbackModel: 'gpt-5.6-sol',
-  },
-  {
-    email: 'user02@test.local', name: '小美', role: 'member',
-    summary: 'Small auth and security fixes with focused tests', skills: ['auth', 'security', 'api', 'tests'],
-    primaryAdapter: 'codex', primaryModel: 'gpt-5.6-sol',
-  },
-  {
-    email: 'user03@test.local', name: '阿凱', role: 'member',
-    summary: 'Cross-file and architectural implementation', skills: ['architecture', 'backend', 'state'],
-    primaryAdapter: 'codex', primaryModel: 'gpt-5.6-terra',
-  },
-  {
-    email: 'user04@test.local', name: '婷婷', role: 'member',
-    summary: 'File IO and defensive implementation', skills: ['file', 'io', 'backend'],
-    primaryAdapter: 'codex', primaryModel: 'gpt-5.6-luna',
-  },
-  {
-    email: 'user05@test.local', name: '大熊', role: 'member',
-    summary: 'Small changes with current-state verification', skills: ['verification', 'tests', 'maintenance'],
-    primaryAdapter: 'codex', primaryModel: 'gpt-5.6-luna',
-  },
-  {
-    email: 'user06@test.local', name: '小芸', role: 'member',
-    summary: 'Frontend interaction, responsive UI and browser verification', skills: ['frontend', 'ui', 'browser', 'responsive'],
-    primaryAdapter: 'codex', primaryModel: 'gpt-5.6-sol',
-  },
-];
-
 function requiredText(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim()) throw new CommandError(`${field} 不可為空`);
   return value.trim();
@@ -86,24 +49,38 @@ function adapter(value: unknown, field: string): AgentAdapterName {
   return value;
 }
 
-export function syncAgents(database = db): void {
+export function syncAgents(database = db, profile: RuntimeProfile = getProfile()): void {
   const insert = database.prepare(
     `INSERT INTO agents
-       (agent_id, user_id, email, name, role, skill_profile_json, repo_access_json, primary_adapter, primary_model,
+       (agent_id, user_id, email, name, role, specialty, skill_profile_json, repo_access_json, primary_adapter, primary_model,
         fallback_adapter, fallback_model, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, '["*"]', ?, ?, ?, ?, 'active', ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, '["*"]', ?, ?, ?, ?, 'active', ?, ?)
      ON CONFLICT(agent_id) DO NOTHING`,
   );
-  for (const definition of DEFINITIONS) {
+  for (const definition of profile.agents) {
     const userId = getUserIdByEmail(definition.email, database);
     if (!userId) continue;
     const now = new Date().toISOString();
+    const skillProfile = {
+      summary: definition.summary,
+      skills: definition.skills,
+      specialty: definition.specialty,
+      ...(definition.knowledgeSource ? { knowledgeSource: definition.knowledgeSource } : {}),
+    };
     insert.run(
-      userId, userId, definition.email, definition.name, definition.role,
-      JSON.stringify({ summary: definition.summary, skills: definition.skills }),
-      definition.primaryAdapter, definition.primaryModel,
-      definition.fallbackAdapter ?? null, definition.fallbackModel ?? null,
-      now, now,
+      userId,
+      userId,
+      definition.email,
+      definition.name,
+      definition.role,
+      definition.specialty,
+      JSON.stringify(skillProfile),
+      definition.primaryAdapter,
+      definition.primaryModel,
+      definition.fallbackAdapter ?? null,
+      definition.fallbackModel ?? null,
+      now,
+      now,
     );
   }
 }
@@ -114,6 +91,10 @@ export function getAgent(agentId: string, database = db): AgentRow | null {
 
 export function listAgents(database = db): AgentRow[] {
   return database.prepare('SELECT * FROM agents ORDER BY email').all() as unknown as AgentRow[];
+}
+
+export function listAgentsBySpecialty(specialty: AgentSpecialty, database = db): AgentRow[] {
+  return database.prepare('SELECT * FROM agents WHERE specialty = ? ORDER BY email').all(specialty) as unknown as AgentRow[];
 }
 
 export function listWorkspaceAgents(workspaceId: string, database = db): AgentRow[] {
@@ -168,6 +149,7 @@ export function eligibleMemberAgents(database = db): AgentRow[] {
 
 export interface AgentPatch {
   status?: unknown;
+  specialty?: unknown;
   primaryAdapter?: unknown;
   primaryModel?: unknown;
   effort?: unknown;
@@ -180,11 +162,15 @@ export function updateAgent(agentId: string, patch: AgentPatch, database = db): 
   const current = getAgent(agentId, database);
   if (!current) throw new CommandError('agent 不存在');
   const keys = Object.keys(patch);
-  if (keys.length === 0 || keys.some((key) => !['status', 'primaryAdapter', 'primaryModel', 'effort', 'fallbackAdapter', 'fallbackModel', 'repoAccess'].includes(key))) {
+  if (
+    keys.length === 0
+    || keys.some((key) => !['status', 'specialty', 'primaryAdapter', 'primaryModel', 'effort', 'fallbackAdapter', 'fallbackModel', 'repoAccess'].includes(key))
+  ) {
     throw new CommandError('不支援的 Agent PATCH 欄位');
   }
 
   let status = current.status;
+  let specialty = current.specialty;
   let primaryAdapter = current.primary_adapter;
   let primaryModel = current.primary_model;
   let effort = current.effort;
@@ -208,6 +194,12 @@ export function updateAgent(agentId: string, patch: AgentPatch, database = db): 
       throw new CommandError('Agent status 不合法');
     }
     status = patch.status;
+  }
+  if ('specialty' in patch) {
+    if (typeof patch.specialty !== 'string' || !AGENT_SPECIALTIES.includes(patch.specialty as AgentSpecialty)) {
+      throw new CommandError(`specialty 必須是 ${AGENT_SPECIALTIES.join('|')}`);
+    }
+    specialty = patch.specialty as AgentSpecialty;
   }
   const changesPrimary = 'primaryAdapter' in patch || 'primaryModel' in patch;
   if (changesPrimary) {
@@ -238,7 +230,7 @@ export function updateAgent(agentId: string, patch: AgentPatch, database = db): 
   }
 
   database.prepare(
-    `UPDATE agents SET status = ?, primary_adapter = ?, primary_model = ?, effort = ?,
+    `UPDATE agents SET status = ?, specialty = ?, primary_adapter = ?, primary_model = ?, effort = ?,
        fallback_adapter = ?, fallback_model = ?, repo_access_json = ?, updated_at = ? WHERE agent_id = ?`,
-  ).run(status, primaryAdapter, primaryModel, effort, fallbackAdapter, fallbackModel, repoAccess, new Date().toISOString(), agentId);
+  ).run(status, specialty, primaryAdapter, primaryModel, effort, fallbackAdapter, fallbackModel, repoAccess, new Date().toISOString(), agentId);
 }

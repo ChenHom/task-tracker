@@ -1,50 +1,42 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { db } from './db';
 import { getUserIdByEmail } from './auth';
-import { CommandError } from './eventStore';
+import { appendEvent, CommandError } from './eventStore';
+import { buildMetadata as meta } from './requestContext';
 import {
   changeMemberRole,
   getMemberRole,
   inviteMember,
   joinWorkspace,
   removeMainWorkspaceMember,
+  seedOwner,
   syncObserverAdmin,
 } from './member';
 import {
-  MAIN_OWNER_EMAIL,
-  MAIN_BOSS_EMAIL,
-  MAIN_POLICY_DESCRIPTION,
   MAIN_POLICY_TITLE,
   MAIN_WORKSPACE_ID,
   MAIN_WORKSPACE_NAME,
 } from './mainWorkspacePolicy';
+import { getProfile } from './profile';
 import { changeTaskDescription, createTask, listTasks, normalizeMainDiscussion } from './task';
 import { getWorkspaceStatus, renameWorkspace } from './workspace';
 
-const MAIN_WORKSPACE_SYNC_EMAILS = new Set([
-  MAIN_OWNER_EMAIL,
-  'user02@test.local',
-  'user03@test.local',
-  'user04@test.local',
-  'user05@test.local',
-  'user06@test.local',
-  'user09@test.local',
-]);
-
 function mainOwner(database: DatabaseSync): string {
+  const profile = getProfile();
   if (getWorkspaceStatus(MAIN_WORKSPACE_ID, database) !== 'active') {
     throw new CommandError('主工作區不存在或不是 active');
   }
-  const ownerId = getUserIdByEmail(MAIN_OWNER_EMAIL, database);
+  const ownerId = getUserIdByEmail(profile.mainOwnerEmail, database);
   if (!ownerId || getMemberRole(MAIN_WORKSPACE_ID, ownerId, database) !== 'Owner') {
-    throw new CommandError('user01 不存在或不是主工作區 Owner');
+    throw new CommandError(`${profile.mainOwnerLabel} 不存在或不是主工作區 Owner`);
   }
   return ownerId;
 }
 
 function ensureMainRole(ownerId: string, userId: string, database: DatabaseSync): void {
+  const profile = getProfile();
   const row = database.prepare('SELECT email FROM users WHERE id = ?').get(userId) as { email: string } | undefined;
-  const expectedRole = row?.email === MAIN_BOSS_EMAIL ? 'Admin' : 'Commenter';
+  const expectedRole = row?.email === profile.adminEmail ? 'Admin' : 'Commenter';
   const role = getMemberRole(MAIN_WORKSPACE_ID, userId, database);
   if (role === expectedRole) return;
   if (role) {
@@ -65,8 +57,9 @@ function ensureMainRole(ownerId: string, userId: string, database: DatabaseSync)
 }
 
 function isMainWorkspaceSyncUser(userId: string, database: DatabaseSync): boolean {
+  const syncEmails = new Set(getProfile().mainWorkspaceSyncEmails);
   const row = database.prepare('SELECT email FROM users WHERE id = ?').get(userId) as { email: string } | undefined;
-  return !!row && MAIN_WORKSPACE_SYNC_EMAILS.has(row.email);
+  return !!row && syncEmails.has(row.email);
 }
 
 export function syncMainWorkspaceUser(userId: string, database = db): void {
@@ -77,6 +70,7 @@ export function syncMainWorkspaceUser(userId: string, database = db): void {
 }
 
 export function syncMainWorkspace(database = db): void {
+  const profile = getProfile();
   const ownerId = mainOwner(database);
   const workspace = database
     .prepare('SELECT name FROM workspaces_read_model WHERE workspace_id = ?')
@@ -105,10 +99,24 @@ export function syncMainWorkspace(database = db): void {
     createTask(
       ownerId,
       MAIN_WORKSPACE_ID,
-      { title: MAIN_POLICY_TITLE, description: MAIN_POLICY_DESCRIPTION },
+      { title: MAIN_POLICY_TITLE, description: profile.mainPolicyDescription },
       database,
     );
-  } else if (policy.description !== MAIN_POLICY_DESCRIPTION) {
-    changeTaskDescription(ownerId, policy.task_id, MAIN_POLICY_DESCRIPTION, database);
+  } else if (policy.description !== profile.mainPolicyDescription) {
+    changeTaskDescription(ownerId, policy.task_id, profile.mainPolicyDescription, database);
   }
+}
+
+// 新主機初始化用：在乾淨資料庫建立固定 UUID 的主協作工作區，指派主控／Owner 並同步成員與規則任務。
+export function bootstrapMainWorkspace(database = db): void {
+  const profile = getProfile();
+  const ownerId = getUserIdByEmail(profile.mainOwnerEmail, database);
+  if (!ownerId) {
+    throw new CommandError(`${profile.mainOwnerLabel} 帳號不存在，請先執行 seedUsers`);
+  }
+  if (getWorkspaceStatus(MAIN_WORKSPACE_ID, database) === null) {
+    appendEvent('Workspace', MAIN_WORKSPACE_ID, 0, 'workspace.created', { name: MAIN_WORKSPACE_NAME }, meta(ownerId), database);
+    seedOwner(MAIN_WORKSPACE_ID, ownerId, database);
+  }
+  syncMainWorkspace(database);
 }

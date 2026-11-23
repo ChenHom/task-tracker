@@ -86,7 +86,8 @@ import {
   reviseGoalDataScope,
   startDiscussion,
 } from './goal';
-import { MAIN_OWNER_EMAIL, MAIN_WORKSPACE_ID } from './mainWorkspacePolicy';
+import { MAIN_WORKSPACE_ID } from './mainWorkspacePolicy';
+import { getProfile, isWorkspaceArchiveManager } from './profile';
 import { getAgent, listWorkspaceAgents, listWorkspaceAgentSummaries, syncAgents, updateAgent } from './agent';
 import { enqueueHeartbeat, finishRun, getRun, listContributions, listGoalRuns, listHeartbeats, listParticipations, markRunRunning, prepareRun } from './goalRun';
 import { listDeliveryEvidence, recordDeliveryEvidence } from './deliveryEvidence';
@@ -266,6 +267,19 @@ export async function handle(req: IncomingMessage, res: ServerResponse): Promise
     const row = db.prepare('SELECT 1 AS ok').get() as { ok: number };
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ status: 'ok', db: row.ok === 1, rev: GIT_REV }));
+    return;
+  }
+
+  if (req.url === '/api/config' && req.method === 'GET') {
+    const profile = getProfile();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      profile: profile.name,
+      mainWorkspaceId: MAIN_WORKSPACE_ID,
+      mainOwnerEmail: profile.mainOwnerEmail,
+      adminEmail: profile.adminEmail,
+      loginHint: profile.loginHint,
+    }));
     return;
   }
 
@@ -457,9 +471,10 @@ export async function handle(req: IncomingMessage, res: ServerResponse): Promise
     try {
       const userRow = db.prepare('SELECT email FROM users WHERE id = ?').get(userId) as { email: string } | undefined;
       const userEmail = userRow?.email.trim().toLowerCase();
-      if (userEmail !== 'user01@test.local' && userEmail !== 'user09@test.local') {
+      if (!isWorkspaceArchiveManager(userEmail)) {
+        const profile = getProfile();
         res.writeHead(403, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: '權限不足：只有特定系統管理員 (user01, user09) 能夠封存工作區' }));
+        res.end(JSON.stringify({ error: `權限不足：只有特定系統管理員 (${profile.mainOwnerEmail}, ${profile.adminEmail}) 能夠封存工作區` }));
         return;
       }
       archiveWorkspace(userId, workspaceId);
@@ -865,7 +880,7 @@ export async function handle(req: IncomingMessage, res: ServerResponse): Promise
       if (!requireHumanGoalActor(userId, res)) return;
       const body = (await readJson(req).catch(() => null)) as Record<string, unknown> | null;
       try {
-        const ownerAgentId = getUserIdByEmail(MAIN_OWNER_EMAIL);
+        const ownerAgentId = getUserIdByEmail(getProfile().mainOwnerEmail);
         if (!ownerAgentId) throw new CommandError('Owner Agent 尚未建立');
         const id = createGoal(userId, {
           workspaceId,

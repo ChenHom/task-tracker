@@ -37,6 +37,11 @@ export const STATUSES = ['Todo', 'Doing', 'Review', 'Done'];
  * @property {string|null} userName - Getter/setter for the logged-in user's display name cached in sessionStorage.
  */
 export const state = {
+  profile: 'legacy',
+  mainOwnerEmail: MAIN_OWNER_EMAIL,
+  adminEmail: 'user09@test.local',
+  loginHint: '預設帳號: user09@test.local / test1234',
+  configLoaded: false,
   workspaceId: null,
   workspaceName: null,
   taskId: null,
@@ -90,4 +95,13 @@ export const state = {
     sessionStorage.removeItem('user_email');
     sessionStorage.removeItem('user_name');
   }
+};
+
+export const applyRuntimeConfig = (cfg) => {
+  if (!cfg || typeof cfg !== 'object') return;
+  if (typeof cfg.profile === 'string' && cfg.profile) state.profile = cfg.profile;
+  if (typeof cfg.mainOwnerEmail === 'string' && cfg.mainOwnerEmail) state.mainOwnerEmail = cfg.mainOwnerEmail;
+  if (typeof cfg.adminEmail === 'string' && cfg.adminEmail) state.adminEmail = cfg.adminEmail;
+  if (typeof cfg.loginHint === 'string' && cfg.loginHint) state.loginHint = cfg.loginHint;
+  state.configLoaded = true;
 };

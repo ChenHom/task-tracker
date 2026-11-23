@@ -4,7 +4,8 @@ import { db } from './db';
 import { appendEvent, loadEvents, registerProjection, CommandError, type StoredEvent } from './eventStore';
 import { buildMetadata as meta } from './requestContext';
 import { currentUserId } from './auth';
-import { MAIN_BOSS_EMAIL, MAIN_OWNER_EMAIL, MAIN_WORKSPACE_ID } from './mainWorkspacePolicy';
+import { MAIN_WORKSPACE_ID } from './mainWorkspacePolicy';
+import { getProfile } from './profile';
 
 // ── 角色階層：Owner > Admin > Member > Commenter > Viewer ─────────
 export const ROLE_RANK = { Viewer: 0, Commenter: 1, Member: 2, Admin: 3, Owner: 4 } as const;
@@ -32,8 +33,9 @@ function userEmail(userId: string, database: DatabaseSync): string | null {
 
 function requireMainRole(workspaceId: string, userId: string, role: Role, database: DatabaseSync): void {
   if (workspaceId !== MAIN_WORKSPACE_ID) return;
+  const profile = getProfile();
   const email = userEmail(userId, database);
-  const expected = email === MAIN_OWNER_EMAIL ? 'Owner' : email === MAIN_BOSS_EMAIL ? 'Admin' : 'Commenter';
+  const expected = email === profile.mainOwnerEmail ? 'Owner' : email === profile.adminEmail ? 'Admin' : 'Commenter';
   if (role !== expected) throw new CommandError(`主工作區成員固定為 ${expected}`);
 }
 
@@ -95,14 +97,17 @@ export function joinWorkspace(actorId: string, workspaceId: string, database = d
   appendEvent('Member', mid(workspaceId, actorId), version, 'member.joined', { workspaceId, userId: actorId, role: state.role }, meta(actorId), database);
 }
 
-// demo/sim 政策：user01（sim owner）建立的每個 workspace，自動把老闆 user09 加成 Admin，
-// 讓老闆能管理 workspace 與查詢審計鏈。由 POST /api/workspaces route 於建立後呼叫。
-// 只認這兩個固定 seed 帳號；查不到就靜默略過（非 sim 環境不受影響）。createWorkspace domain 保持純淨。
-const OBSERVER_SEED_EMAIL = MAIN_BOSS_EMAIL;
+// demo/sim 政策（legacy）：user01 建立的每個 workspace，自動把老闆 user09 加成 Admin。
+// orchestrator 政策：任何人建立的 workspace，自動把系統管理者（如 tenno）加成 Admin，
+// 確保管理者可管理全部專案、成員與審計鏈。查不到就靜默略過。createWorkspace domain 保持純淨。
 export function autoAddObserver(creatorId: string, workspaceId: string, database = db): void {
-  const observer = database.prepare('SELECT id FROM users WHERE email = ?').get(OBSERVER_SEED_EMAIL) as { id: string } | undefined;
-  const owner = database.prepare('SELECT id FROM users WHERE email = ?').get(MAIN_OWNER_EMAIL) as { id: string } | undefined;
-  if (!observer || !owner || creatorId !== owner.id || observer.id === creatorId) return;
+  const profile = getProfile();
+  const observer = database.prepare('SELECT id FROM users WHERE email = ?').get(profile.adminEmail) as { id: string } | undefined;
+  if (!observer || observer.id === creatorId) return;
+  if (!profile.autoAddAdminToAllWorkspaces) {
+    const owner = database.prepare('SELECT id FROM users WHERE email = ?').get(profile.mainOwnerEmail) as { id: string } | undefined;
+    if (!owner || creatorId !== owner.id) return;
+  }
   try {
     inviteMember(creatorId, workspaceId, observer.id, 'Admin', database);
     joinWorkspace(observer.id, workspaceId, database);
@@ -111,35 +116,80 @@ export function autoAddObserver(creatorId: string, workspaceId: string, database
   }
 }
 
-// 啟動時把既有的 user01-owned workspace 內 user09 成員升級到 Admin。
-// 只處理 active workspace 且 owner 確實是 user01 的資料，不改其他 workspace 的既有角色。
+// 啟動時把既有 active workspace 內的管理者帳號（legacy: user09 @ user01-owned；orchestrator: tenno @ 全部 active）升到 Admin。
 export function syncObserverAdmin(database = db): void {
+  const profile = getProfile();
   const observer = database
     .prepare('SELECT id FROM users WHERE email = ?')
-    .get(MAIN_BOSS_EMAIL) as { id: string } | undefined;
-  const owner = database
-    .prepare('SELECT id FROM users WHERE email = ?')
-    .get(MAIN_OWNER_EMAIL) as { id: string } | undefined;
-  if (!observer || !owner) return;
+    .get(profile.adminEmail) as { id: string } | undefined;
+  if (!observer) return;
 
-  const rows = database
+  if (!profile.autoAddAdminToAllWorkspaces) {
+    const owner = database
+      .prepare('SELECT id FROM users WHERE email = ?')
+      .get(profile.mainOwnerEmail) as { id: string } | undefined;
+    if (!owner) return;
+
+    const rows = database
+      .prepare(
+        `SELECT m.workspace_id
+           FROM workspace_members_read_model m
+           JOIN workspaces_read_model w ON w.workspace_id = m.workspace_id
+           JOIN workspace_members_read_model owner_member
+             ON owner_member.workspace_id = m.workspace_id
+            AND owner_member.user_id = ?
+            AND owner_member.role = 'Owner'
+          WHERE m.user_id = ?
+            AND m.role IN ('Viewer', 'Commenter', 'Member')
+            AND w.status = 'active'
+            AND m.workspace_id <> ?`,
+      )
+      .all(owner.id, observer.id, MAIN_WORKSPACE_ID) as unknown as Array<{ workspace_id: string }>;
+
+    for (const row of rows) {
+      changeMemberRole(owner.id, row.workspace_id, observer.id, 'Admin', database);
+    }
+    return;
+  }
+
+  const workspaces = database
     .prepare(
-      `SELECT m.workspace_id
-         FROM workspace_members_read_model m
-         JOIN workspaces_read_model w ON w.workspace_id = m.workspace_id
-         JOIN workspace_members_read_model owner_member
-           ON owner_member.workspace_id = m.workspace_id
-          AND owner_member.user_id = ?
-          AND owner_member.role = 'Owner'
-        WHERE m.user_id = ?
-          AND m.role IN ('Viewer', 'Commenter', 'Member')
-          AND w.status = 'active'
-          AND m.workspace_id <> ?`,
+      `SELECT workspace_id
+         FROM workspaces_read_model
+        WHERE status = 'active' AND workspace_id <> ?`,
     )
-    .all(owner.id, observer.id, MAIN_WORKSPACE_ID) as unknown as Array<{ workspace_id: string }>;
+    .all(MAIN_WORKSPACE_ID) as unknown as Array<{ workspace_id: string }>;
 
-  for (const row of rows) {
-    changeMemberRole(owner.id, row.workspace_id, observer.id, 'Admin', database);
+  for (const ws of workspaces) {
+    const currentRole = getMemberRole(ws.workspace_id, observer.id, database);
+    if (currentRole === 'Owner' || currentRole === 'Admin') continue;
+
+    const wsOwner = database
+      .prepare(
+        `SELECT user_id
+           FROM workspace_members_read_model
+          WHERE workspace_id = ? AND role = 'Owner'
+          ORDER BY joined_at
+          LIMIT 1`,
+      )
+      .get(ws.workspace_id) as { user_id: string } | undefined;
+    if (!wsOwner) continue;
+
+    if (currentRole) {
+      changeMemberRole(wsOwner.user_id, ws.workspace_id, observer.id, 'Admin', database);
+      continue;
+    }
+
+    try {
+      joinWorkspace(observer.id, ws.workspace_id, database);
+    } catch (error) {
+      if (!(error instanceof CommandError)) throw error;
+      inviteMember(wsOwner.user_id, ws.workspace_id, observer.id, 'Admin', database);
+      joinWorkspace(observer.id, ws.workspace_id, database);
+    }
+    if (getMemberRole(ws.workspace_id, observer.id, database) !== 'Admin') {
+      changeMemberRole(wsOwner.user_id, ws.workspace_id, observer.id, 'Admin', database);
+    }
   }
 }
 
@@ -147,7 +197,7 @@ export function changeMemberRole(actorId: string, workspaceId: string, userId: s
   const r = validateRole(role);
   const { state, version } = load(workspaceId, userId, database);
   if (state.status !== 'active') throw new CommandError('對象不是使用中的成員');
-  if (workspaceId === MAIN_WORKSPACE_ID && userEmail(userId, database) === MAIN_OWNER_EMAIL) {
+  if (workspaceId === MAIN_WORKSPACE_ID && userEmail(userId, database) === getProfile().mainOwnerEmail) {
     throw new CommandError('不可變更主工作區流程負責人角色');
   }
   requireMainRole(workspaceId, userId, r, database);

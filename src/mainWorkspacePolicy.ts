@@ -1,8 +1,10 @@
+import { getProfile } from './profile';
+
 export const MAIN_WORKSPACE_ID = '11a82028-fc50-466a-a723-e002032cd9a6';
 export const MAIN_WORKSPACE_NAME = '主協作工作區';
-export const MAIN_OWNER_EMAIL = 'user01@test.local';
-// 老闆（真人）。主討論提早收尾的四票中必須有他，validator 會擋，見 mainDiscussion.ts。
-export const MAIN_BOSS_EMAIL = 'user09@test.local';
+export const MAIN_OWNER_EMAIL = getProfile().mainOwnerEmail;
+// 管理者／老闆（真人）。主討論提早收尾的多數共識票中必須有他，validator 會擋，見 mainDiscussion.ts。
+export const MAIN_BOSS_EMAIL = getProfile().adminEmail;
 export const MAIN_DISCUSSION_WAIT_DAYS = 2;
 export const MAIN_DISCUSSION_PREFIX = '[討論]';
 export const MAIN_POLICY_TITLE = '[規則] 主工作區協作與交接';
@@ -50,10 +52,4 @@ export const NO_CONSENSUS_FIELDS = [
 export const handoffLine = (workspaceName: string, taskName: string): string =>
   `${HANDOFF_MARKER}工作區：${workspaceName}｜TASK：${taskName}`;
 
-export const MAIN_POLICY_DESCRIPTION = [
-  '此處供目前七位成員提出工作問題、改善方向與優化想法；只討論，不直接實作。',
-  '所有成員都可建立 Todo 討論與留言；user01 先留下 OWNER想法，成員隨時可以回覆。',
-  `完整 OWNER想法建立固定 ${MAIN_DISCUSSION_WAIT_DAYS} 天期限；期限前須有四位不同成員留下「${AGREE_MARKER}」，且必含 user09，才可收尾。`,
-  `期限到後，user01 可依「${CONCLUSION_MARKER}」「${NO_IMPLEMENTATION_MARKER}」或「${NO_CONSENSUS_MARKER}」將 Todo 直接完成為 Done；系統不追蹤缺席或提供期限 UI。`,
-  '需要實作時在對應工作區另建 TASK，原討論只記錄工作區與 TASK 名稱，不提供連結。',
-].join('\n');
+export const MAIN_POLICY_DESCRIPTION = getProfile().mainPolicyDescription;

@@ -6,7 +6,7 @@
  * authentication persistence from cookie headers on page load, and initializes routers.
  */
 
-import { state } from './js/state.js';
+import { state, applyRuntimeConfig } from './js/state.js';
 import { api, logout } from './js/api.js';
 import { initRouter, setOnRouteCallback, navigate } from './js/router.js';
 import { escAction, isEditableTarget, OVERLAY_SELECTOR, DRAWER_SELECTOR } from './js/escBack.js';
@@ -74,6 +74,13 @@ window.addEventListener('keydown', (e) => {
 }, true);
 
 window.addEventListener('DOMContentLoaded', async () => {
+  try {
+    const cfg = await api('/api/config');
+    if (cfg) applyRuntimeConfig(cfg);
+  } catch (err) {
+    // 沿用預設 legacy 設定
+  }
+
   // Bind logout action
   const logoutBtn = document.getElementById('logout-btn');
   if (logoutBtn) {

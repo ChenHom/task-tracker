@@ -83,6 +83,7 @@ HTTP `401`。
 | Area | Method | Path | Auth / minimum role | Success |
 | --- | --- | --- | --- | --- |
 | Health | GET | `/api/health` | public | `200` health object |
+| Config | GET | `/api/config` | public | `200` active profile / login hint |
 | Auth | POST | `/api/auth/login` | public | `200` + session cookie |
 | Auth | POST | `/api/auth/logout` | public/session optional | `200` + cleared cookie |
 | Auth | GET | `/api/auth/me` | login | `200` user |
@@ -113,8 +114,8 @@ HTTP `401`。
 | Goal activity | GET | `/api/goals/:id/activity` | Viewer | heartbeats/runs/contributions/tasks/delivery evidence/tokens |
 | Goal action | POST | `/api/goals/:id/start\|pause\|resume\|cancel` | Member | `200` |
 | Goal worktree | POST/PATCH | `/api/goals/:id/worktrees` | Admin + coordinator token | register / mark integrated |
-| Agents | GET | `/api/workspaces/:id/agents` | Viewer | six formal Agent resources |
-| Agent | PATCH | `/api/workspaces/:id/agents/:agentId` | Admin | status/route/repoAccess update |
+| Agents | GET | `/api/workspaces/:id/agents` | Viewer | formal Agent resources (`legacy`: 6, `orchestrator`: 4) |
+| Agent | PATCH | `/api/workspaces/:id/agents/:agentId` | Admin | status/specialty/route/effort/repoAccess update |
 | Comments | GET/POST | `/api/tasks/:id/comments` | Viewer / Commenter | list / `201` |
 | Comment | PATCH | `/api/comments/:id` | Commenter + author | `200` |
 | Attachments | GET/POST | `/api/tasks/:id/attachments` | Viewer / Member | list / `201` |
@@ -207,9 +208,7 @@ round_2 -> awaiting_lease -> owner_synthesis`。同一 repo 同時只有一個 G
 保留 lease。`activity` 的 token total 使用實際值優先，缺少實際值時顯示預估；預估與 quota
 只作紀錄，不是預算 gate。
 
-Agent 只有 user01–user06；user01 是 Owner Agent，user09 仍是自由格式的人類 Admin，不是
-Agent。一般留言不喚醒 Agent，只有 human 的明確 `@Owner` 在 Goal Task 上建立一次 heartbeat，
-以 `comment_id` 去重。
+`legacy` profile 下 Agent 只有 user01–user06（`user01` 是 Owner Agent，`user09` 仍是人類 Admin）；`orchestrator` profile（`TASK_TRACKER_PROFILE=orchestrator`）下為 `orchestrator` / `builder` / `qa` / `knowledge` 四位 Agent 與人類系統管理者 `tenno@task-tracker.local`。每位 Agent 皆帶 `specialty`（`orchestrator | implementer | qa | knowledge | general`）與 `effort`（`low | medium | high | xhigh | max | null`），`PATCH /api/workspaces/:id/agents/:agentId` 可同時更新這兩個欄位；`knowledge` 的 `skill_profile_json.knowledgeSource` 標註外部 RAG skill 設定。一般留言不喚醒 Agent，只有 human 的明確 `@Owner` 在 Goal Task 上建立一次 heartbeat，以 `comment_id` 去重。
 
 ### Comment
 
@@ -272,6 +271,20 @@ Agent。一般留言不喚醒 Agent，只有 human 的明確 `@Owner` 在 Goal T
 
 ```json
 { "status": "ok", "db": true }
+```
+
+### `GET /api/config`
+
+公開的執行期 profile 資訊（不含秘密），供登入頁與前端權限提示使用。
+
+```json
+{
+  "profile": "legacy",
+  "mainWorkspaceId": "11a82028-fc50-466a-a723-e002032cd9a6",
+  "mainOwnerEmail": "user01@test.local",
+  "adminEmail": "user09@test.local",
+  "loginHint": "預設帳號: user09@test.local / test1234"
+}
 ```
 
 ### `POST /api/auth/login`

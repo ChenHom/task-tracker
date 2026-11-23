@@ -37,3 +37,4 @@ import './frontendViews.test';
 execFileSync(process.execPath, ['--import', 'tsx', join(__dirname, 'server.test.ts')], { stdio: 'inherit' });
 execFileSync(process.execPath, ['--import', 'tsx', join(__dirname, 'goalOrchestrator.test.ts')], { stdio: 'inherit' });
 execFileSync(process.execPath, ['--import', 'tsx', join(__dirname, 'invitationHttp.test.ts')], { stdio: 'inherit' });
+execFileSync(process.execPath, ['--import', 'tsx', join(__dirname, 'profile.test.ts')], { stdio: 'inherit' });

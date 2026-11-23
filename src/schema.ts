@@ -148,6 +148,7 @@ export function runMigrations(db: DatabaseSync): void {
       email                 TEXT NOT NULL UNIQUE,
       name                  TEXT NOT NULL,
       role                  TEXT NOT NULL,
+      specialty             TEXT NOT NULL DEFAULT 'general',
       skill_profile_json    TEXT NOT NULL,
       repo_access_json      TEXT NOT NULL DEFAULT '["*"]',
       primary_adapter       TEXT NOT NULL,
@@ -487,6 +488,7 @@ export function runMigrations(db: DatabaseSync): void {
   }
   for (const sql of [
     'ALTER TABLE goal_runs ADD COLUMN session_id TEXT',
+    "ALTER TABLE agents ADD COLUMN specialty TEXT NOT NULL DEFAULT 'general'",
     'ALTER TABLE tasks_read_model ADD COLUMN deployment_not_required INTEGER NOT NULL DEFAULT 0',
     "ALTER TABLE tasks_read_model ADD COLUMN depends_on_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE goal_syntheses ADD COLUMN decision_rationale TEXT NOT NULL DEFAULT ''",

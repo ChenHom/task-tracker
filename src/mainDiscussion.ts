@@ -5,9 +5,7 @@ import {
   AGREE_MARKER,
   CONCLUSION_MARKER,
   handoffLine,
-  MAIN_BOSS_EMAIL,
   MAIN_DISCUSSION_WAIT_DAYS,
-  MAIN_OWNER_EMAIL,
   MAIN_POLICY_TITLE,
   MAIN_WORKSPACE_ID,
   NO_CONSENSUS_FIELDS,
@@ -16,6 +14,7 @@ import {
   REQUIRED_THOUGHT_FIELDS,
   THOUGHT_MARKER,
 } from './mainWorkspacePolicy';
+import { getProfile } from './profile';
 
 const MAIN_DISCUSSION_WAIT_MS = MAIN_DISCUSSION_WAIT_DAYS * 24 * 60 * 60 * 1000;
 
@@ -68,24 +67,24 @@ interface MainTaskContext {
   title: string;
 }
 
-function getMainOwnerId(database: DatabaseSync): string | null {
+function getMainOwnerId(database: DatabaseSync, mainOwnerEmail = getProfile().mainOwnerEmail): string | null {
   const row = database.prepare(
     `SELECT u.id
        FROM users u
        JOIN workspace_members_read_model m ON m.user_id = u.id
       WHERE u.email = ? AND m.workspace_id = ? AND m.role = 'Owner'`,
-  ).get(MAIN_OWNER_EMAIL, MAIN_WORKSPACE_ID) as { id: string } | undefined;
+  ).get(mainOwnerEmail, MAIN_WORKSPACE_ID) as { id: string } | undefined;
   return row?.id ?? null;
 }
 
-// 老闆固定為主工作區 Admin，但查詢不硬綁角色，投票資格仍由 getEligibleVoterIds 統一判斷。
-function getMainBossId(database: DatabaseSync): string | null {
+// 管理者／老闆固定為主工作區 Admin，但查詢不硬綁角色，投票資格仍由 getEligibleVoterIds 統一判斷。
+function getMainBossId(database: DatabaseSync, adminEmail = getProfile().adminEmail): string | null {
   const row = database.prepare(
     `SELECT u.id
        FROM users u
        JOIN workspace_members_read_model m ON m.user_id = u.id
       WHERE u.email = ? AND m.workspace_id = ?`,
-  ).get(MAIN_BOSS_EMAIL, MAIN_WORKSPACE_ID) as { id: string } | undefined;
+  ).get(adminEmail, MAIN_WORKSPACE_ID) as { id: string } | undefined;
   return row?.id ?? null;
 }
 
@@ -149,8 +148,9 @@ export function resolveMainDiscussionConclusion(
     throw new CommandError('不是可收尾的主工作區討論');
   }
 
-  const ownerId = getMainOwnerId(database);
-  if (!ownerId || actorId !== ownerId) throw new CommandError('只有 user01 可以收尾主工作區討論');
+  const profile = getProfile();
+  const ownerId = getMainOwnerId(database, profile.mainOwnerEmail);
+  if (!ownerId || actorId !== ownerId) throw new CommandError(`只有 ${profile.mainOwnerLabel} 可以收尾主工作區討論`);
 
   const comments = loadOrderedComments(taskId, database);
   const thought = comments
@@ -175,10 +175,10 @@ export function resolveMainDiscussionConclusion(
       .filter((comment) => eligibleVoterIds.has(comment.user_id) && isMarker(comment.content, AGREE_MARKER))
       .map((comment) => comment.user_id),
   );
-  const bossId = getMainBossId(database);
-  const hasEarlyConsensus = bossId !== null && agreeingVoterIds.has(bossId) && agreeingVoterIds.size >= 4;
+  const bossId = getMainBossId(database, profile.adminEmail);
+  const hasEarlyConsensus = bossId !== null && agreeingVoterIds.has(bossId) && agreeingVoterIds.size >= profile.earlyConsensusCount;
   if (!Number.isFinite(deadlineAt) || (now.getTime() < deadlineAt && !hasEarlyConsensus)) {
-    throw new CommandError(`主工作區討論尚未達成四位不同成員的「${AGREE_MARKER}」（須含 ${MAIN_BOSS_EMAIL}），請等待固定 ${MAIN_DISCUSSION_WAIT_DAYS} 天期限到達`);
+    throw new CommandError(`主工作區討論尚未達成${profile.earlyConsensusLabel}的「${AGREE_MARKER}」（須含 ${profile.adminEmail}），請等待固定 ${MAIN_DISCUSSION_WAIT_DAYS} 天期限到達`);
   }
 
   const base = {

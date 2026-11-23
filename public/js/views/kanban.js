@@ -328,7 +328,7 @@ export const KanbanView = {
         currentRole = currentMember ? currentMember.role : 'Viewer';
         canCreateTask = hasRole(currentRole, 'Commenter');
         canManageTask = hasRole(currentRole, 'Member')
-          && (!isMainWorkspace || state.userEmail === MAIN_OWNER_EMAIL);
+          && (!isMainWorkspace || state.userEmail === (state.mainOwnerEmail || MAIN_OWNER_EMAIL));
         setupInlineAdders();
 
         // 填充篩選選單
@@ -688,7 +688,7 @@ export const KanbanView = {
           } else if (action === 'transition') {
             const newStatus = actionEl.getAttribute('data-status');
             // 限制：切換至 Doing 時，必須有負責人
-            if (newStatus === 'Doing' && !(isMainWorkspace && state.userEmail === MAIN_OWNER_EMAIL)) {
+            if (newStatus === 'Doing' && !(isMainWorkspace && state.userEmail === (state.mainOwnerEmail || MAIN_OWNER_EMAIL))) {
               const task = cachedTasks.find(t => t.task_id === taskId);
               if (task && !task.assignee_id) {
                 alert('錯誤：切換至 Doing 狀態前，必須先指派負責人！');

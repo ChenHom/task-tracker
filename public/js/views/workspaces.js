@@ -96,7 +96,8 @@ export const WorkspacesView = {
         const bodyContent = el('div', { class: 'ws-card-body' });
         if (statusLower === 'active') {
           const userEmail = state.userEmail;
-          if (userEmail === 'user01@test.local' || userEmail === 'user09@test.local') {
+          const archiveManagers = [state.mainOwnerEmail || 'user01@test.local', state.adminEmail || 'user09@test.local'];
+          if (archiveManagers.includes(userEmail)) {
             const archiveBtn = el('button', {
               class: 'btn-danger ws-archive-btn',
               type: 'button'

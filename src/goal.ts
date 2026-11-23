@@ -13,7 +13,7 @@ import {
 import { getProject, requireActiveProject } from './project';
 import { buildMetadata as meta } from './requestContext';
 import { getUserIdByEmail } from './auth';
-import { MAIN_OWNER_EMAIL } from './mainWorkspacePolicy';
+import { getProfile } from './profile';
 import { archiveTask } from './task';
 import { getAgent } from './agent';
 import { getMemberRole, hasPermission } from './member';
@@ -567,7 +567,7 @@ export function cancelGoal(actorId: string, goalId: string, database = db): void
       `SELECT task_id FROM tasks_read_model
         WHERE goal_id = ? AND status IN ('Todo', 'Doing', 'Review')`,
     ).all(goalId) as unknown as Array<{ task_id: string }>;
-    const ownerAgentId = tasks.length ? getUserIdByEmail(MAIN_OWNER_EMAIL, database) : null;
+    const ownerAgentId = tasks.length ? getUserIdByEmail(getProfile().mainOwnerEmail, database) : null;
     if (tasks.length && !ownerAgentId) throw new CommandError('Owner Agent 尚未建立');
     for (const task of tasks) {
       archiveTask(ownerAgentId!, task.task_id, database);
