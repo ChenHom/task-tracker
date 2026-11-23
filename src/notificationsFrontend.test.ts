@@ -187,8 +187,10 @@ function createEnv(opts: { innerWidth?: number; storedPageSize?: string } = {}) 
 
   const window = { innerWidth: opts.innerWidth ?? 1024 };
 
+  const alerts: string[] = [];
   const sandbox: any = {
     document: mockDocument,
+    alert: (msg: string) => { alerts.push(msg); },
     api,
     state,
     el,
@@ -222,6 +224,8 @@ globalThis.stopNotificationPolling = typeof stopNotificationPolling !== "undefin
     localStorageData,
     apiCalls,
     setApiMock: (fn: typeof apiMock) => { apiMock = fn; },
+    alerts,
+    getSyncCalled: () => syncCalled,
     getNavigatedHash: () => navigatedHash,
     NotificationsView: sandbox.globalThis.NotificationsView,
     refreshNotificationBadge: sandbox.globalThis.refreshNotificationBadge,
@@ -293,6 +297,7 @@ async function main(): Promise<void> {
     // 按鈕的 onclick 是 block-body arrow（不回傳 promise），markRead 是 fire-and-forget，
     // 所以先斷言同步保證會發生的樂觀更新，再 flush microtask 佇列確認背景 POST 有打出去。
     markReadBtn.onclick!({ stopPropagation: () => {} });
+  await flushPromises();
     assert.strictEqual(sidebarBadge.style.display, 'none', '標示已讀後未讀數應立即歸零（本地樂觀更新）');
     await flushPromises();
     assert.strictEqual(readPostCalled, true, '應呼叫 POST /api/notifications/n1/read');
@@ -517,7 +522,103 @@ async function testNotificationFilters(): Promise<void> {
   console.log('testNotificationFilters OK');
 }
 
+/**
+ * 工作區邀請是同一列表裡的項目（後端依時間排序、計入 unreadTotal 與分頁）：
+ * 前端照順序顯示、不另外置頂，卡片只提供「接受邀請」；接受或失效後重抓，卡片消失、badge 與工作區清單更新。
+ */
+async function testInvitationNotifications(): Promise<void> {
+  const env = createEnv({ innerWidth: 1024 });
+  const mention = { notification_id: 'n-new', source_task_id: 't1', source_comment_id: 'c1', snippet: '@我 看一下', created_at: '2026-11-03T00:00:00.000Z', read_at: null };
+  const invite = {
+    notification_id: 'invite:ws-invited', source_task_id: '', source_goal_id: null, source_comment_id: '',
+    snippet: '工作區邀請：邀請你以 Admin 身分加入「受邀工作區」', created_at: '2026-11-02T07:21:13.150Z', read_at: null,
+    invitation_workspace_id: 'ws-invited'
+  };
+  const older = { notification_id: 'n-old', source_task_id: 't2', source_comment_id: 'c2', snippet: '舊通知', created_at: '2026-11-01T00:00:00.000Z', read_at: '2026-11-01T01:00:00.000Z' };
+  let pending = true;
+  let joinError: string | null = null;
+  const requestedPages: number[] = [];
+  env.setApiMock(async (path: string, opts: any = {}) => {
+    if (path === '/api/workspaces/ws-invited/members/join' && opts.method === 'POST') {
+      if (joinError) throw new Error(joinError);
+      pending = false;
+      return { ok: true };
+    }
+    requestedPages.push(Number(path.match(/page=(\d+)/)?.[1]));
+    return page(pending ? [mention, invite, older] : [mention, older]);
+  });
+
+  await env.NotificationsView.render(env.container);
+  const list = () => findById(env.root, 'notif-list')!;
+  assert.deepStrictEqual(
+    list().childNodes.map(li => li.id),
+    ['notif-card-n-new', 'notif-card-invite:ws-invited', 'notif-card-n-old'],
+    '邀請應依後端順序出現在同一列表中，不得另外置頂',
+  );
+  const inviteCard = findById(env.root, 'notif-card-invite:ws-invited')!;
+  assert.ok(inviteCard.classList.contains('notif-unread'), '待接受邀請以未讀樣式顯示');
+  assert.strictEqual(findAllByClass(inviteCard, 'notif-snippet')[0].textContent, invite.snippet);
+  assert.strictEqual(findAllByClass(inviteCard, 'notif-mark-read-btn').length, 0, '邀請不提供「標示已讀」');
+  assert.strictEqual(findAllByClass(inviteCard, 'notif-body')[0].onclick, null, '邀請卡片本身不可點（加入前無權讀取來源）');
+  assert.strictEqual(env.sidebarBadge.textContent, '2', 'badge 直接採用後端 unreadTotal（已含邀請）');
+
+  // 失效邀請（後端已撤回／封存，join 回 400）：顯示原因，重抓後卡片消失、badge 校正，不同步工作區清單
+  joinError = '沒有待接受的邀請';
+  pending = false;
+  await findAllByClass(inviteCard, 'notif-accept-invite-btn')[0].onclick!({ stopPropagation: () => {} });
+  await flushPromises();
+  assert.ok(env.alerts[0]?.includes('沒有待接受的邀請'), '接受失敗應告知原因');
+  assert.ok(!findById(env.root, 'notif-card-invite:ws-invited'), '失效邀請重抓後不得殘留');
+  assert.strictEqual(env.sidebarBadge.textContent, '1');
+  assert.strictEqual(env.getSyncCalled(), 0, '接受失敗不應同步工作區清單');
+
+  // 正常接受：只呼叫該 workspace 的 join，按鈕送出期間停用；之後卡片消失、badge 更新、sidebar 工作區清單重抓
+  joinError = null;
+  pending = true;
+  await env.refreshNotificationBadge();
+  assert.strictEqual(env.sidebarBadge.textContent, '2');
+  const acceptBtn = findAllByClass(findById(env.root, 'notif-card-invite:ws-invited')!, 'notif-accept-invite-btn')[0];
+  assert.strictEqual(acceptBtn.textContent, '接受邀請');
+  env.apiCalls.length = 0;
+  await acceptBtn.onclick!({ stopPropagation: () => {} });
+  await flushPromises();
+  assert.deepStrictEqual(
+    env.apiCalls.filter(c => c.method === 'POST'),
+    [{ path: '/api/workspaces/ws-invited/members/join', method: 'POST' }],
+    '接受只呼叫該 workspace 的 join API',
+  );
+  assert.strictEqual(acceptBtn.disabled, true, '送出期間按鈕應停用，避免重複接受');
+  assert.strictEqual(env.getSyncCalled(), 1, '接受後應重抓 sidebar 工作區清單');
+  assert.ok(!findById(env.root, 'notif-card-invite:ws-invited'), '接受後邀請卡片應消失');
+  assert.strictEqual(env.sidebarBadge.textContent, '1', '接受後 badge 只剩一般未讀');
+  assert.strictEqual(env.getNavigatedHash(), null, '接受邀請不應觸發通知導頁');
+
+  // 邀請是最後一頁唯一項目：接受後該頁越界，應退回第 1 頁而不是停在舊畫面
+  pending = true;
+  env.setApiMock(async (path: string, opts: any = {}) => {
+    if (opts.method === 'POST') { pending = false; return { ok: true }; }
+    const p = Number(path.match(/page=(\d+)/)?.[1]);
+    requestedPages.push(p);
+    const twoPages = { totalPages: 2, totalCount: 16, unreadTotal: 2 };
+    if (pending) return p === 2 ? page([invite], { ...twoPages, page: 2 }) : page([mention], twoPages);
+    if (p === 2) throw new Error('page 超出範圍');
+    return page([mention]);
+  });
+  await env.refreshNotificationBadge();
+  const lastPageBtn = findAllByClass(findById(env.root, 'notif-pagination')!, 'pagination-btn').find(b => b.textContent === '2');
+  await lastPageBtn!.onclick!();
+  assert.ok(findById(env.root, 'notif-card-invite:ws-invited'), '第 2 頁應只出現一次邀請');
+  requestedPages.length = 0;
+  await findAllByClass(list(), 'notif-accept-invite-btn')[0].onclick!({ stopPropagation: () => {} });
+  await flushPromises();
+  assert.deepStrictEqual(requestedPages, [2, 1], '越界時應退回第 1 頁重抓');
+  assert.ok(!findById(env.root, 'notif-card-invite:ws-invited'));
+  env.stopNotificationPolling();
+  console.log('testInvitationNotifications OK');
+}
+
 main()
+  .then(testInvitationNotifications)
   .then(testMobileDefault)
   .then(testSavedPreferenceWins)
   .then(testNotificationFilters)

@@ -10,6 +10,7 @@ import {
   type StoredEvent,
 } from './eventStore';
 import { buildMetadata as meta } from './requestContext';
+import { listPendingInvitations } from './member';
 
 export interface NotificationRow {
   notification_id: string;
@@ -20,6 +21,8 @@ export interface NotificationRow {
   snippet: string;
   created_at: string;
   read_at: string | null;
+  // 只有工作區邀請項目才有：要接受的 workspace。邀請不是通知列，沒有可標已讀的 notification。
+  invitation_workspace_id?: string;
 }
 
 export type NotificationFilter = 'all' | 'unread' | 'read';
@@ -219,28 +222,54 @@ export function listNotificationsPage(
   const where = filterClause(filter);
   const visibilityParams = filter === 'unread' ? [] : [cutoff];
 
-  const totalCount = (
-    database
-      .prepare(`SELECT COUNT(*) AS c FROM notifications_read_model WHERE recipient_id = ? AND ${where}`)
-      .get(userId, ...visibilityParams) as { c: number }
-  ).c;
-  const unreadTotal = (
-    database
-      .prepare('SELECT COUNT(*) AS c FROM notifications_read_model WHERE recipient_id = ? AND read_at IS NULL')
-      .get(userId) as { c: number }
-  ).c;
+  // 待接受的工作區邀請以「永遠未讀」的項目併入同一列表，依邀請時間與通知一起排序、計數、分頁。
+  // 每次依邀請現況推導（已接受／撤回／工作區封存即消失），不寫通知列，所以既有邀請也涵蓋、不會重複。
+  // 只放進分頁回應（前端通知頁）；不分頁的 listNotifications() 是 sim 巡檢契約，刻意不含邀請。
+  const invitations: NotificationRow[] = listPendingInvitations(userId, database).map((inv) => ({
+    notification_id: `invite:${inv.workspace_id}`,
+    recipient_id: userId,
+    source_task_id: '',
+    source_goal_id: null,
+    source_comment_id: '',
+    snippet: `工作區邀請：邀請你以 ${inv.role} 身分加入「${inv.name}」`,
+    created_at: inv.invited_at,
+    read_at: null,
+    invitation_workspace_id: inv.workspace_id,
+  }));
+  const listedInvitations = filter === 'read' ? [] : invitations;
+
+  const totalCount =
+    (
+      database
+        .prepare(`SELECT COUNT(*) AS c FROM notifications_read_model WHERE recipient_id = ? AND ${where}`)
+        .get(userId, ...visibilityParams) as { c: number }
+    ).c + listedInvitations.length;
+  const unreadTotal =
+    (
+      database
+        .prepare('SELECT COUNT(*) AS c FROM notifications_read_model WHERE recipient_id = ? AND read_at IS NULL')
+        .get(userId) as { c: number }
+    ).c + invitations.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   if (page > totalPages) throw new CommandError('page 超出範圍');
 
-  const items = database
+  // ponytail: 先取前 page*pageSize 筆通知再與邀請合併切頁，深頁成本隨頁碼線性成長；
+  // 通知量大到深頁變慢時，改成在 SQL 內 UNION 邀請再 LIMIT/OFFSET。
+  const notifications = database
     .prepare(
       `SELECT notification_id, recipient_id, source_task_id, source_goal_id, source_comment_id, snippet, created_at, read_at
          FROM notifications_read_model
         WHERE recipient_id = ? AND ${where}
         ORDER BY created_at DESC, notification_id DESC
-        LIMIT ? OFFSET ?`,
+        LIMIT ?`,
     )
-    .all(userId, ...visibilityParams, pageSize, (page - 1) * pageSize) as unknown as NotificationRow[];
+    .all(userId, ...visibilityParams, page * pageSize) as unknown as NotificationRow[];
+  // 與 SQL 相同的排序鍵（ISO 時間字串與 id 皆為 ASCII，JS 字串比較與 SQLite BINARY 一致）。
+  const newestFirst = (a: NotificationRow, b: NotificationRow): number =>
+    a.created_at !== b.created_at
+      ? (a.created_at < b.created_at ? 1 : -1)
+      : a.notification_id < b.notification_id ? 1 : a.notification_id > b.notification_id ? -1 : 0;
+  const items = [...notifications, ...listedInvitations].sort(newestFirst).slice((page - 1) * pageSize, page * pageSize);
 
   return { items, page, pageSize, totalCount, totalPages, unreadTotal };
 }

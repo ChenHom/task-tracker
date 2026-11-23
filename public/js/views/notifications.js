@@ -156,6 +156,25 @@ async function markRead(notificationId) {
   await refreshNotificationBadge();
 }
 
+/**
+ * 從通知接受工作區邀請：沿用既有 join API，後端自行驗證是否真有待接受邀請。
+ * 成功或失敗都重抓目前頁（越界時 loadPage 會退回第 1 頁），失效邀請不會殘留；
+ * badge 用後端 unreadTotal（已含待接受邀請）。
+ * @param {Object} n - 邀請項目（帶 invitation_workspace_id）。
+ * @param {HTMLButtonElement} button
+ * @returns {Promise<void>}
+ */
+async function acceptInvitation(n, button) {
+  button.disabled = true;
+  try {
+    await api(`/api/workspaces/${encodeURIComponent(n.invitation_workspace_id)}/members/join`, { method: 'POST' });
+    await syncGlobalWorkspaces(); // sidebar 工作區清單即時出現剛加入的工作區
+  } catch (err) {
+    alert(`無法接受邀請：${err.message || '未知錯誤'}`);
+  }
+  await loadPage(pageState.page);
+}
+
 function showSourceError(notificationId, message) {
   const box = document.querySelector(`#notif-card-${notificationId} .notif-error`);
   if (box) {
@@ -272,13 +291,19 @@ function renderList() {
       class: `sketch-box notif-card${isUnread ? ' notif-unread' : ''}`
     });
 
-    const body = el('div', { class: 'notif-body', onclick: () => openNotification(n) });
+    // 工作區邀請沒有可開啟的來源（加入前也無權讀取），卡片本身不可點，只提供接受按鈕
+    const isInvitation = Boolean(n.invitation_workspace_id);
+    const body = el('div', isInvitation ? { class: 'notif-body notif-body-static' } : { class: 'notif-body', onclick: () => openNotification(n) });
     body.appendChild(el('p', { class: 'notif-snippet' }, n.snippet));
     body.appendChild(el('p', { class: 'muted notif-time' }, formatTime(n.created_at)));
     li.appendChild(body);
 
     const actions = el('div', { class: 'notif-actions' });
-    if (isUnread) {
+    if (isInvitation) {
+      const acceptBtn = el('button', { type: 'button', class: 'notif-accept-invite-btn' }, '接受邀請');
+      acceptBtn.onclick = (e) => { e.stopPropagation(); acceptInvitation(n, acceptBtn); };
+      actions.appendChild(acceptBtn);
+    } else if (isUnread) {
       actions.appendChild(el('button', {
         type: 'button',
         class: 'notif-mark-read-btn',

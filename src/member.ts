@@ -246,6 +246,33 @@ export function listMembers(workspaceId: string, database = db): MemberRow[] {
     .all(workspaceId) as unknown as MemberRow[];
 }
 
+// 被邀請者「自己」的待接受邀請（只限 active workspace）。invited 不投影進 read model，
+// 只能從 event store 反推；aggregate id 綁 `workspace:userId`，查不到別人的邀請。
+export interface InvitationRow {
+  workspace_id: string;
+  name: string;
+  role: Role;
+  invited_at: string;
+}
+export function listPendingInvitations(userId: string, database = db): InvitationRow[] {
+  // 每個 workspace 只會有一筆（GROUP BY）；重新邀請時取最新一次邀請時間。
+  const candidates = database
+    .prepare(
+      `SELECT w.workspace_id, w.name, MAX(e.occurred_at) AS invited_at
+         FROM workspaces_read_model w
+         JOIN event_store e ON e.aggregate_id = w.workspace_id || ':' || ?
+        WHERE e.event_type = 'member.invited' AND w.status = 'active'
+        GROUP BY w.workspace_id
+        ORDER BY invited_at DESC`,
+    )
+    .all(userId) as unknown as Array<{ workspace_id: string; name: string; invited_at: string }>;
+  // 曾被邀請不代表現在仍待接受（可能已 joined / removed），以 aggregate 現況為準。
+  return candidates.flatMap((w) => {
+    const { state } = load(w.workspace_id, userId, database);
+    return state.status === 'invited' && state.role ? [{ ...w, role: state.role }] : [];
+  });
+}
+
 // active 成員數（read model 只放已 joined 的成員）。workspace archive/delete 與 Owner
 // 自我卸任/離開都靠這個數字判斷「是不是只剩自己」。
 export function countActiveMembers(workspaceId: string, database = db): number {

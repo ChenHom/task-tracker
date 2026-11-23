@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { runMigrations } from './schema';
 import { resetProjections, CommandError, loadEvents } from './eventStore';
-import { createWorkspace, registerWorkspaceProjections } from './workspace';
+import { archiveWorkspace, createWorkspace, registerWorkspaceProjections } from './workspace';
 import { createSession } from './auth';
 import {
   inviteMember,
@@ -18,6 +18,7 @@ import {
   registerMemberProjections,
   countActiveMembers,
   listMembers,
+  listPendingInvitations,
   autoAddObserver,
   syncObserverAdmin,
   ACCESS_ROLE,
@@ -360,5 +361,28 @@ assert.match(
 );
 assert.match(memberMutationBlock, /requirePermission\(req, res, workspaceId, 'Admin'\)/, 'member PATCH/DELETE 仍需 Admin');
 assert.match(auditBlock, /requirePermission\(req, res, workspaceId, 'Admin'\)/, 'audit 仍需 Admin');
+
+// ── listPendingInvitations：只列自己的、仍待接受的、active workspace 的邀請 ──
+{
+  const wsA = createWorkspace('inv-owner', 'Invite A', db);
+  const wsB = createWorkspace('inv-owner', 'Invite B', db);
+  const wsArchived = createWorkspace('inv-owner', 'Invite archived', db);
+  inviteMember('inv-owner', wsA, 'inv-boss', 'Admin', db);
+  inviteMember('inv-owner', wsB, 'inv-other', 'Member', db);
+  inviteMember('inv-owner', wsB, 'inv-boss', 'Member', db);
+  removeMember('inv-owner', wsB, 'inv-boss', db);
+  inviteMember('inv-owner', wsArchived, 'inv-boss', 'Member', db);
+  archiveWorkspace('inv-owner', wsArchived, db);
+  assert.deepStrictEqual(
+    listPendingInvitations('inv-boss', db).map(({ workspace_id, name, role }) => ({ workspace_id, name, role })),
+    [{ workspace_id: wsA, name: 'Invite A', role: 'Admin' }],
+    '只列仍待接受且 workspace active 的邀請（撤回、封存的不列）',
+  );
+  assert.deepStrictEqual(listPendingInvitations('inv-other', db).map((r) => r.workspace_id), [wsB], '各自只看到自己的邀請');
+  assert.strictEqual(getMemberRole(wsA, 'inv-boss', db), null, '待接受邀請不給任何權限');
+  joinWorkspace('inv-boss', wsA, db);
+  assert.deepStrictEqual(listPendingInvitations('inv-boss', db), [], 'joined 後不再列出');
+  assert.strictEqual(getMemberRole(wsA, 'inv-boss', db), 'Admin', 'join 後角色等於邀請角色');
+}
 
 console.log('member.test.ts OK');

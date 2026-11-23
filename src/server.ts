@@ -24,7 +24,7 @@ import {
   SESSION_COOKIE,
 } from './auth';
 import { CommandError, ConflictError } from './eventStore';
-import { createWorkspace, renameWorkspace, listWorkspaces, archiveWorkspace, deleteWorkspace, registerWorkspaceProjections } from './workspace';
+import { createWorkspace, renameWorkspace, listWorkspaces, archiveWorkspace, deleteWorkspace, getWorkspaceStatus, registerWorkspaceProjections } from './workspace';
 import {
   registerMemberProjections,
   requirePermission,
@@ -525,6 +525,8 @@ export async function handle(req: IncomingMessage, res: ServerResponse): Promise
     const userId = requireAuth(req, res);
     if (!userId) return;
     try {
+      // 封存／刪除後殘留的邀請視為失效：清單不列，舊畫面上的按鈕也不能接受。
+      if (getWorkspaceStatus(workspaceId) !== 'active') throw new CommandError('工作區已封存或不存在，邀請已失效');
       joinWorkspace(userId, workspaceId);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));

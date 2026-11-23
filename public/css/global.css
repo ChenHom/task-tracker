@@ -235,6 +235,10 @@ body {
   min-width: 200px;
   cursor: pointer;
 }
+/* 工作區邀請卡片本身不可點，只有「接受邀請」按鈕 */
+.notif-body-static {
+  cursor: default;
+}
 .notif-snippet {
   margin: 0 0 0.25rem;
   word-break: break-word;

@@ -443,7 +443,7 @@ name 必須是非空、最多 200 字串。建立者自動成為 Owner。workspa
 
 ### `POST /api/workspaces/:id/members/join`
 
-需要登入，但不要求目前已是 workspace member。無 body；只有該 user 有 pending invite 時可成功。成功回 `{ "ok": true }`，沒有待接受邀請回 `400`。
+需要登入，但不要求目前已是 workspace member。無 body；只有該 user 有 pending invite 且 workspace 為 `active` 時可成功。成功回 `{ "ok": true }`；沒有待接受邀請（含已撤回、已接受）或 workspace 已封存／不存在回 `400`。
 
 ### `PATCH /api/workspaces/:id/members/:userId`
 
@@ -560,6 +560,24 @@ target 必須存在且為 active，不能與 source 相同；archived/deleted ta
 需要登入。只回傳目前 user 的 [Notification](#notification) array，未讀優先，再依建立時間新到舊排序。可用 `filter=all|unread|read` 篩選，預設為 `all`：`all` 包含未讀與已讀未滿 10 天的通知；`unread` 只回未讀；`read` 只回已讀未滿 10 天。已讀通知自 `read_at` 起連續滿 10 個 24 小時（含剛好邊界）後不再列出，但資料不會被刪除；`unreadTotal` 的 badge 語意以全部未讀為準。
 
 帶 `page=N` 時回傳分頁物件：`GET /api/notifications?page=N&pageSize=M&filter=all|unread|read`。`pageSize` 預設 15、上限 100；`totalCount`／`totalPages` 先套用 filter 與 10 天保留規則再計算，`unreadTotal` 仍是目前 user 的全體未讀數。`filter` 不是上述三值時回 `400`。
+
+分頁物件的 `items` 也包含目前 user 自己的**待接受工作區邀請**（`member.invited` 之後尚未 joined/removed，且 workspace 為 `active`）。邀請項目與一般通知同一列表，依 `created_at`（最新一次邀請時間）、`notification_id` 新到舊排序並一起分頁，每個 workspace 至多一筆，因此不會在每一頁重複出現；它永遠是未讀（`read_at: null`），計入 `unreadTotal`，也計入 `all`／`unread` 的 `totalCount`，`read` 篩選不含。邀請項目格式：
+
+```json
+{
+  "notification_id": "invite:workspace-uuid",
+  "recipient_id": "user-uuid",
+  "source_task_id": "",
+  "source_goal_id": null,
+  "source_comment_id": "",
+  "snippet": "工作區邀請：邀請你以 Admin 身分加入「工作區名稱」",
+  "created_at": "2026-11-02T07:21:13.150Z",
+  "read_at": null,
+  "invitation_workspace_id": "workspace-uuid"
+}
+```
+
+邀請項目每次依 event store 現況推導、不寫入通知表，所以功能上線前就存在的邀請也會出現，接受、撤回或封存後即消失。它不能用 `POST /api/notifications/:id/read` 標已讀（回 `400`），要以 `POST /api/workspaces/:id/members/join` 接受。不帶 `page` 的舊版陣列回應（sim 通知巡檢使用）**不含**邀請項目。
 
 ### `POST /api/notifications/:id/read`
 
