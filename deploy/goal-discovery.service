@@ -5,5 +5,5 @@ Description=Task Tracker Goal discovery patrol
 Type=oneshot
 WorkingDirectory=/home/hom/code/task-tracker
 EnvironmentFile=%h/.config/task-tracker/goal-discovery.env
-ExecStart=/home/hom/.nvm/versions/node/v24.3.0/bin/npm run goal:patrol -- --once --live
-Environment=PATH=/home/hom/.nvm/versions/node/v24.3.0/bin:/home/hom/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/hom/.nvm/versions/node/v24.22.1/bin/npm run goal:patrol -- --once --live
+Environment=PATH=/home/hom/.nvm/versions/node/v24.22.1/bin:/home/hom/.local/bin:/usr/local/bin:/usr/bin:/bin

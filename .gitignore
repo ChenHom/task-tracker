@@ -33,6 +33,8 @@ sim-work/
 
 # Temp/generated
 .jar-*.txt
+.jar-owner-sweep-*
+.owner-sweep-*
 .cache/
 
 # OS files
