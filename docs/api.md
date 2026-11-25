@@ -323,7 +323,7 @@ Request JSON：
 { "ok": true, "message": "若該 email 已註冊，重設連結已寄出" }
 ```
 
-目前不寄真實 email；存在的帳號會把一次性、1 小時有效的 reset link 印到 server log。body 缺 email 回 `400`；同一 client IP 失敗過多回 `429`。
+目前不寄真實 email；存在的帳號會建立一次性、1 小時有效的 reset token，但不會寫入 server log／journal（避免 bearer credential 外洩），待接上真實寄信服務才有投遞通道。body 缺 email 回 `400`；同一 client IP 失敗過多回 `429`。
 
 ### `POST /api/auth/reset-password`
 
