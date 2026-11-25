@@ -360,11 +360,7 @@ export async function handle(req: IncomingMessage, res: ServerResponse): Promise
       return;
     }
     forgotPasswordLimiter.fail(ip);
-    const token = createPasswordResetToken(body.email);
-    if (token) {
-      // ponytail: 假寄信，印到 console 當作「已寄出」。之後接真實信箱服務只要換掉這一行呼叫。
-      console.log(`[忘記密碼] reset link: http://localhost:3000/#/reset-password?token=${token}`);
-    }
+    createPasswordResetToken(body.email);
     // 不論 email 是否存在都回同一句訊息，避免帳號枚舉。
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, message: '若該 email 已註冊，重設連結已寄出' }));

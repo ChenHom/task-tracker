@@ -214,6 +214,21 @@ void (async () => {
     return { status, json };
   };
 
+  db.prepare('INSERT INTO users (id, email, name, password_hash) VALUES (?, ?, ?, ?)')
+    .run('reset-log-user', 'reset-log@test.local', 'Reset Log User', 'hash');
+  const originalConsoleLog = console.log;
+  const forgotPasswordLogs: unknown[][] = [];
+  console.log = (...args: unknown[]) => { forgotPasswordLogs.push(args); };
+  try {
+    assert.strictEqual((await call('POST', '/api/auth/forgot-password', {
+      body: { email: 'reset-log@test.local' },
+    })).status, 200, '已註冊 email 的忘記密碼請求應成功');
+  } finally {
+    console.log = originalConsoleLog;
+  }
+  const forgotPasswordOutput = forgotPasswordLogs.flat().map(String).join('\n');
+  assert.doesNotMatch(forgotPasswordOutput, /reset-password\?token=|[a-f0-9]{64}/i, '不得將 reset token 或完整重設連結寫入 console');
+
   const { createTask, registerTaskProjections } = await import('./task');
   const { blockGoal, registerGoalProjections } = await import('./goal');
   const { syncAgents } = await import('./agent');
