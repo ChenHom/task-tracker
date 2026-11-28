@@ -1881,6 +1881,21 @@ assert.deepStrictEqual(
       ['docs/new.md', 'public/new.js', 'src/new.ts'],
       'src/public/docs 新檔案應可由 driver 代 commit',
     );
+    writeFileSync(join(repo, 'src/new.ts'), 'export const value = 2; \n');
+    assert.throws(
+      () => commitMemberWork(member, 2, 'test-model'),
+      (error: unknown) => {
+        assert.ok(error instanceof Error, 'git diff --cached --check 必須回傳 Error');
+        assert.match(String((error as NodeJS.ErrnoException & { stdout?: unknown }).stdout), /trailing whitespace/);
+        return true;
+      },
+      'cached diff 有行尾空白時 driver 必須拒絕代 commit',
+    );
+    assert.match(
+      readFileSync(join(repo, '.git', 'sim-driver-commit-failure.txt'), 'utf8'),
+      /driver 代 commit 失敗：/,
+      '失敗原因檔必須寫在 member worktree 的 git 目錄下',
+    );
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(workRoot, { recursive: true, force: true });

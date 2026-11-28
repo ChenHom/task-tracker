@@ -2785,7 +2785,7 @@ function memberWorktreeDirty(dir: string): boolean {
 }
 
 function memberCommitFailurePath(dir: string): string {
-  return git(['rev-parse', '--git-path', 'sim-driver-commit-failure.txt'], dir);
+  return resolve(dir, git(['rev-parse', '--git-path', 'sim-driver-commit-failure.txt'], dir));
 }
 
 function memberCommitFailureReason(dir: string): string | undefined {
