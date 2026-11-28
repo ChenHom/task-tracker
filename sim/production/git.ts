@@ -525,7 +525,9 @@ function isNewFinishedInvocation(reading: SystemdReadback, baseline: DeployWaitB
   const invocationChanged = reading.invocationId !== baseline.invocationId;
   const timestampAdvanced = reading.execMainStartTimestampMonotonic > baseline.execMainStartTimestampMonotonic;
   if (!invocationChanged || !timestampAdvanced) return false;
-  return reading.serviceActiveState !== 'active';
+  // Type=oneshot 在執行中會是 activating；它和 active 一樣都還沒有完成，不能拿
+  // 尚未更新的 deployed_rev 當成這輪失敗而立即 revert。
+  return reading.serviceActiveState === 'inactive' || reading.serviceActiveState === 'failed';
 }
 
 /** 一輪新 invocation 真的結束了：檢查它自己的 Result／ExecMainStatus，再核對 deployed_rev 與 health rev。 */
@@ -592,13 +594,13 @@ async function resolveDeployWaitTimeout(
       };
     }
   }
-  if (reading.serviceActiveState === 'active') {
+  if (reading.serviceActiveState === 'active' || reading.serviceActiveState === 'activating') {
     return {
       outcome: 'deployment_indeterminate',
       targetSha,
       reason:
         `等待 ${DEPLOY_WAIT_TIMEOUT_MS}ms 後逾時：deployed_rev=${reading.deployedRev}（要求 ${targetSha}），` +
-        `但 sim-autodeploy.service 仍是 active——決議延後到下一個 tick 以同一 target SHA 重新 readback`,
+        `但 sim-autodeploy.service 仍是 ${reading.serviceActiveState}——決議延後到下一個 tick 以同一 target SHA 重新 readback`,
     };
   }
   return {
@@ -648,7 +650,8 @@ export async function waitForDeployment(input: WaitForDeploymentInput): Promise<
 
 /**
  * merge／revert 前的必要前置條件：`.path` 必須 active（沒有它就沒有任何觸發器在監看
- * ref 變化），`.service` 必須不是 active（代表沒有前一輪 invocation 可能還在跑）。
+ * ref 變化），`.service` 必須是 inactive 或 failed（其他狀態代表前一輪 invocation
+ * 可能還在跑）。
  * 不符合就直接 throw，呼叫端必須在丟出這個之後完全不做任何 mutation（不 merge、
  * 不 revert）。這裡永遠不會、也不允許把「不符合」偷偷改成呼叫 `systemctl start`
  * 去讓它符合——這個檔案沒有任何路徑會建構 systemctl 的 start 指令。
@@ -657,8 +660,8 @@ export function assertSystemdReadyForDeploy(readback: SystemdReadback, label: st
   if (!readback.pathActive) {
     throw new Error(`${label}: sim-autodeploy.path 不是 active——沒有可觸發部署的機制，拒絕繼續`);
   }
-  if (readback.serviceActiveState === 'active') {
-    throw new Error(`${label}: sim-autodeploy.service 仍是 active——可能還有前一輪 invocation 在跑，拒絕繼續`);
+  if (readback.serviceActiveState !== 'inactive' && readback.serviceActiveState !== 'failed') {
+    throw new Error(`${label}: sim-autodeploy.service 仍是 ${readback.serviceActiveState}——可能還有前一輪 invocation 在跑，拒絕繼續`);
   }
 }
 
