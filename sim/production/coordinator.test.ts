@@ -218,11 +218,9 @@ async function testOwnerDispatchNonDispatchDecisionsDoNotMutateTask(): Promise<v
 
       assert.deepStrictEqual(patches, [], `${decisionAction} 不得指派或移到 Doing`);
       assert.deepStrictEqual(ownerContexts[0]?.comments, [actualComment], 'owner_dispatch prompt 必須帶入 task 的實際留言');
-      if (decision) {
-        assert.match(comments.get(taskId)?.[1]?.content ?? '', new RegExp(`${decisionAction} rationale`), `${decisionAction} 應留下 rationale 留言`);
-        const notices = (comments.get(taskId) ?? []).filter((comment) => comment.content.startsWith('【OWNER派工】'));
-        assert.strictEqual(notices.length, 2, `${decisionAction} 新證據後的第二次 Owner 決策必須留下第二則留言`);
-      }
+      assert.strictEqual(ownerContexts[0]?.purpose, 'dispatch', 'owner_dispatch 必須明確標示為派工判斷');
+      const notices = (comments.get(taskId) ?? []).filter((comment) => comment.content.startsWith('【OWNER派工】'));
+      assert.strictEqual(notices.length, 0, `${decisionAction} 非 dispatch 決策不得冒充【OWNER派工】留言`);
       assert.strictEqual(tasks.get(taskId)?.status, 'Todo');
       assert.strictEqual(tasks.get(taskId)?.assigneeId, null);
     } finally {

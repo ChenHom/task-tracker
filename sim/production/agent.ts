@@ -351,6 +351,8 @@ export interface OwnerSessionRunnerContext {
   worktreePath: string;
   /** Goal 的 data_scope（不可信文字）；非 Goal task 或為空則不帶。 */
   dataScope?: string;
+  /** dispatch 是派工判斷，不是候選版本驗收。 */
+  purpose?: 'dispatch';
 }
 
 export interface OwnerSessionRunnerResult {

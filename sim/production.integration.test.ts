@@ -134,6 +134,7 @@ function makeFakeServerHandler(state: FakeServerState, taskId: string = FAKE_TAS
       json(200, { status: 'ok', db: true, rev: 'fake-rev' });
       return;
     }
+    if (req.url === '/api/workspaces' && req.method === 'GET') return json(200, []);
 
     if (req.url === '/api/auth/login' && req.method === 'POST') {
       readJsonBody(req)
@@ -165,6 +166,7 @@ function makeFakeServerHandler(state: FakeServerState, taskId: string = FAKE_TAS
       json(200, []);
       return;
     }
+    if ((req.url === `/api/workspaces/${CANONICAL_WORKSPACE_ID}/agents` || req.url === `/api/workspaces/${MAIN_WORKSPACE_ID}/agents`) && req.method === 'GET') return json(200, []);
 
     if (req.url === `/api/workspaces/${CANONICAL_WORKSPACE_ID}/members` && req.method === 'GET') {
       json(200, [
@@ -572,11 +574,9 @@ async function testStuckDoingRecoversAfterWorktreeFailure(): Promise<void> {
 }
 
 // =============================================================================
-// testSameTickDoesNotDoubleBookAssignee（Important-1 回歸測試）：同一輪迭代裡有兩個
-// 同時 idle 的 unassigned Todo task，也有兩個同時空閒的 candidate member——修好前
-// resolveDispatchAssignee 只看單一凍結快照，兩個 task 會各自獨立解出同一個「第一個
-// 空閒」member，造成真正的 WIP1 違規（同一人同時扛兩個 task）。這裡驗證兩個 task
-// 最終必須落在兩個「不同」的 member 身上。
+// testSameTickDoesNotDoubleBookAssignee（Important-1 回歸測試）：同一輪迭代裡已有
+// 人工 assignee 的 Todo 必須沿用，不能被 heuristic 依排序改派；另一路無 assignee
+// task 也必須避開同輪已認領者，維持 WIP1。
 // =============================================================================
 async function testSameTickDoesNotDoubleBookAssignee(): Promise<void> {
   const repoRoot = initTestRepo();
@@ -594,7 +594,7 @@ async function testSameTickDoesNotDoubleBookAssignee(): Promise<void> {
     version: number;
   }
   const tasks: Record<string, DoubleBookTaskState> = {
-    [TASK_A]: { status: 'Todo', assigneeId: null, version: 1 },
+    [TASK_A]: { status: 'Todo', assigneeId: MEMBER2_ID, version: 1 },
     [TASK_B]: { status: 'Todo', assigneeId: null, version: 1 },
   };
   const comments: Record<string, FakeComment[]> = { [TASK_A]: [], [TASK_B]: [] };
@@ -607,6 +607,7 @@ async function testSameTickDoesNotDoubleBookAssignee(): Promise<void> {
     };
 
     if (req.url === '/api/health' && req.method === 'GET') return json(200, { status: 'ok', db: true, rev: 'fake-rev' });
+    if (req.url === '/api/workspaces' && req.method === 'GET') return json(200, []);
     if (req.url === '/api/auth/login' && req.method === 'POST') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'tt_session=owner-session; HttpOnly; Path=/' });
       res.end(JSON.stringify({ ok: true }));
@@ -628,6 +629,7 @@ async function testSameTickDoesNotDoubleBookAssignee(): Promise<void> {
       );
     }
     if (req.url === `/api/workspaces/${MAIN_WORKSPACE_ID}/tasks` && req.method === 'GET') return json(200, []);
+    if ((req.url === `/api/workspaces/${CANONICAL_WORKSPACE_ID}/agents` || req.url === `/api/workspaces/${MAIN_WORKSPACE_ID}/agents`) && req.method === 'GET') return json(200, []);
     if (req.url === `/api/workspaces/${CANONICAL_WORKSPACE_ID}/members` && req.method === 'GET') {
       return json(200, [
         { user_id: OWNER_ID, role: 'Owner', joined_at: '2026-01-01T00:00:00.000Z', email: OWNER_EMAIL, name: 'Owner' },
@@ -716,16 +718,8 @@ async function testSameTickDoesNotDoubleBookAssignee(): Promise<void> {
     const assigneeB = tasks[TASK_B].assigneeId;
     assert.ok(assigneeA, `task A 應該被指派，實際 lines:\n${result.lines.join('\n')}`);
     assert.ok(assigneeB, `task B 應該被指派，實際 lines:\n${result.lines.join('\n')}`);
-    assert.notStrictEqual(
-      assigneeA,
-      assigneeB,
-      '同一輪迭代裡兩個同時 idle 的 unassigned Todo task 不得被指派給同一個 member（WIP1 違規）',
-    );
-    assert.deepStrictEqual(
-      new Set([assigneeA, assigneeB]),
-      new Set([MEMBER1_ID, MEMBER2_ID]),
-      '兩個 task 應該剛好分別落在兩個不同的候選 member 身上',
-    );
+    assert.strictEqual(assigneeA, MEMBER2_ID, '已有 assignee 的 Todo 必須沿用，owner_dispatch 不得依 heuristic 改派');
+    assert.strictEqual(assigneeB, MEMBER1_ID, '另一筆無 assignee Todo 必須避開同輪已認領的人工 assignee');
   } finally {
     await close();
     rmSync(repoRoot, { recursive: true, force: true });
@@ -780,6 +774,7 @@ async function testAssignMemberDoesNotCollideWithOwnerDispatch(): Promise<void> 
     };
 
     if (req.url === '/api/health' && req.method === 'GET') return json(200, { status: 'ok', db: true, rev: 'fake-rev' });
+    if (req.url === '/api/workspaces' && req.method === 'GET') return json(200, []);
     if (req.url === '/api/auth/login' && req.method === 'POST') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'tt_session=owner-session; HttpOnly; Path=/' });
       res.end(JSON.stringify({ ok: true }));
@@ -801,6 +796,7 @@ async function testAssignMemberDoesNotCollideWithOwnerDispatch(): Promise<void> 
       );
     }
     if (req.url === `/api/workspaces/${MAIN_WORKSPACE_ID}/tasks` && req.method === 'GET') return json(200, []);
+    if ((req.url === `/api/workspaces/${CANONICAL_WORKSPACE_ID}/agents` || req.url === `/api/workspaces/${MAIN_WORKSPACE_ID}/agents`) && req.method === 'GET') return json(200, []);
     if (req.url === `/api/workspaces/${CANONICAL_WORKSPACE_ID}/members` && req.method === 'GET') {
       return json(200, [
         { user_id: OWNER_ID, role: 'Owner', joined_at: '2026-01-01T00:00:00.000Z', email: OWNER_EMAIL, name: 'Owner' },
@@ -928,6 +924,7 @@ async function testExitCodeCutoverPrerequisiteMissing(): Promise<void> {
       res.end(JSON.stringify(body));
     };
     if (req.url === '/api/health' && req.method === 'GET') return json(200, { status: 'ok', db: true, rev: 'fake-rev' });
+    if (req.url === '/api/workspaces' && req.method === 'GET') return json(200, []);
     if (req.url === '/api/auth/login' && req.method === 'POST') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'tt_session=owner-session; HttpOnly; Path=/' });
       res.end(JSON.stringify({ ok: true }));
@@ -948,6 +945,7 @@ async function testExitCodeCutoverPrerequisiteMissing(): Promise<void> {
       ]);
     }
     if (req.url === `/api/workspaces/${MAIN_WORKSPACE_ID}/tasks` && req.method === 'GET') return json(200, []);
+    if ((req.url === `/api/workspaces/${CANONICAL_WORKSPACE_ID}/agents` || req.url === `/api/workspaces/${MAIN_WORKSPACE_ID}/agents`) && req.method === 'GET') return json(200, []);
     if (req.url === `/api/workspaces/${CANONICAL_WORKSPACE_ID}/members` && req.method === 'GET') {
       return json(200, [
         { user_id: OWNER_ID, role: 'Owner', joined_at: '2026-01-01T00:00:00.000Z', email: OWNER_EMAIL, name: 'Owner' },
