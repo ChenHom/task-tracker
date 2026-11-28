@@ -176,7 +176,9 @@ export function resetPassword(token: string, newPassword: string, database = db)
   if (new Date(row.expires_at).getTime() <= Date.now()) return false;
 
   database.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), row.user_id);
-  database.prepare("UPDATE password_resets SET used_at = datetime('now') WHERE id = ?").run(row.id);
+  database
+    .prepare("UPDATE password_resets SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL")
+    .run(row.user_id);
   destroySessionsForUser(row.user_id, database);
   return true;
 }

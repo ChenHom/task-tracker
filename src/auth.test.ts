@@ -119,10 +119,15 @@ assert.strictEqual(status, 401, '未登入 → requireAuth 寫 401');
 const db3 = new DatabaseSync(':memory:');
 runMigrations(db3);
 const resetUserId = createUser('reset@example.com', '重設者', 'old-password', db3);
+const otherResetUserId = createUser('other-reset@example.com', '其他重設者', 'old-password', db3);
 
 // 存在的 email → 回 token；不存在的 email → 回 null（不洩漏帳號存在與否）
+const olderResetToken = createPasswordResetToken('reset@example.com', db3);
 const resetToken = createPasswordResetToken('Reset@Example.com', db3); // 大小寫/空白正規化應仍找得到
+const otherResetToken = createPasswordResetToken('other-reset@example.com', db3);
 assert.ok(resetToken, '已註冊 email 應回傳 token');
+assert.ok(olderResetToken, '同帳號可在重設前取得另一組 token');
+assert.ok(otherResetToken, '其他帳號應取得自己的 token');
 assert.strictEqual(createPasswordResetToken('nobody@example.com', db3), null, '未註冊 email 應回 null');
 
 // 落地存的是 hash，不是明碼
@@ -146,6 +151,12 @@ assert.ok(verifyPassword('new-password', updatedHash), '重設後新密碼應生
 
 // 同一 token 用過一次後不能再用
 assert.ok(!resetPassword(resetToken!, 'another-password', db3), '用過的 token 不應再次成功');
+assert.ok(!resetPassword(olderResetToken!, 'password-from-older-token', db3), '同帳號先前發出的 token 應一併失效');
+assert.ok(resetPassword(otherResetToken!, 'other-new-password', db3), '其他帳號的未使用 token 不應受影響');
+const otherUpdatedHash = (
+  db3.prepare('SELECT password_hash FROM users WHERE id = ?').get(otherResetUserId) as { password_hash: string }
+).password_hash;
+assert.ok(verifyPassword('other-new-password', otherUpdatedHash), '其他帳號仍應能完成密碼重設');
 
 // 過期 token：直接塞一筆過期的 password_resets（沿用 expired-session 測試的手法）
 const expiredUserId = createUser('expired-reset@example.com', '過期者', 'old-password', db3);
