@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import { createRequire } from 'node:module';
 import './notificationTelemetry.test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1666,7 +1667,7 @@ try {
   const attachmentHookCommand = [
     process.execPath,
     '--import',
-    join(ROOT, 'node_modules/tsx/dist/loader.mjs'),
+    createRequire(__filename).resolve('tsx'),
     join(__dirname, 'notification-egress-hook.ts'),
   ];
   const runAttachmentHook = (path: string): void => {
