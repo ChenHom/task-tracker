@@ -44,6 +44,12 @@ function evidence(comments: CommentSnapshot[]): TaskEvidence {
   };
 }
 
+const members = [
+  { userId: 'owner', email: 'user01@test.local', role: 'Owner', name: 'Owner' },
+  { userId: 'boss', email: 'user09@test.local', role: 'Admin', name: 'Boss' },
+  { userId: 'user02', email: 'user02@test.local', role: 'Commenter', name: 'User 02' },
+];
+
 async function testInterveneCheckpointsEvidence(): Promise<void> {
   const db = openCoordinatorState(':memory:');
   const comments: CommentSnapshot[] = [{
@@ -62,6 +68,7 @@ async function testInterveneCheckpointsEvidence(): Promise<void> {
     ownerClient: {
       getTask: async () => task,
       listComments: async () => comments,
+      listMembers: async () => members,
       postCommentOnce: async () => { throw new Error('intervene 不應由 driver 貼留言'); },
       patchTaskField: async () => { throw new Error('主討論不得改 task status'); },
     },
@@ -103,7 +110,11 @@ async function testInterveneCheckpointsEvidence(): Promise<void> {
 
 async function testConclusionFingerprintsPostedCommentWithoutChangingStatus(): Promise<void> {
   const db = openCoordinatorState(':memory:');
-  const comments: CommentSnapshot[] = [];
+  const comments: CommentSnapshot[] = [{
+    commentId: 'owner-thought', taskId: task.taskId, userId: 'owner',
+    createdAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+    content: `【OWNER想法】\n現況／問題：待討論\n預期價值：收斂\n風險與反對理由：有風險\n現行可替代方案：人工處理\n初步判斷：先討論\n希望成員確認的問題：是否同意`,
+  }];
   const run = upsertTaskCheckpoint(db, {
     taskId: task.taskId,
     workspaceId: task.workspaceId,
@@ -118,6 +129,7 @@ async function testConclusionFingerprintsPostedCommentWithoutChangingStatus(): P
     ownerClient: {
       getTask: async () => task,
       listComments: async () => comments,
+      listMembers: async () => members,
       postCommentOnce: async (_taskId: string, content: string) => {
         comments.push({
           commentId: 'conclusion-comment', taskId: task.taskId, userId: 'owner', content, createdAt: now.toISOString(),
@@ -135,7 +147,7 @@ async function testConclusionFingerprintsPostedCommentWithoutChangingStatus(): P
 
   assert.strictEqual(await dispatchMainDiscussion(deps, action, run), 'progressed');
   assert.strictEqual(statusPatchCalls, 0, '主討論不得把 Todo 改成其他狀態');
-  assert.strictEqual(comments.length, 1, '結論留言必須成功建立');
+  assert.strictEqual(comments.length, 2, '期限到達後結論留言必須成功建立');
   assert.strictEqual(
     getTaskRun(db, task.taskId)?.evidenceFingerprint,
     mainDiscussionEvidenceFingerprint(evidence(comments), now),
@@ -144,9 +156,41 @@ async function testConclusionFingerprintsPostedCommentWithoutChangingStatus(): P
   db.close();
 }
 
+async function testConclusionBeforeDeadlineWithoutConsensusIsNotPosted(): Promise<void> {
+  const db = openCoordinatorState(':memory:');
+  const comments: CommentSnapshot[] = [{
+    commentId: 'owner-thought', taskId: task.taskId, userId: 'owner', createdAt: now.toISOString(), content: `【OWNER想法】\n現況／問題：待討論\n預期價值：收斂\n風險與反對理由：有風險\n現行可替代方案：人工處理\n初步判斷：先討論\n希望成員確認的問題：是否同意`,
+  }];
+  const run = upsertTaskCheckpoint(db, {
+    taskId: task.taskId, workspaceId: task.workspaceId, phase: 'doing', evidenceFingerprint: '',
+  }, now);
+  let postCalls = 0;
+  const deps = {
+    db,
+    now: () => now,
+    tracer: () => () => undefined,
+    ownerClient: {
+      getTask: async () => task,
+      listComments: async () => comments,
+      listMembers: async () => members,
+      postCommentOnce: async () => { postCalls++; },
+      patchTaskField: async () => { throw new Error('主討論不得改 task status'); },
+    },
+    runOwnerSession: async () => ({
+      exitCode: 0,
+      decision: { action: 'conclude-discussion', rationale: '尚無足夠回覆', evidenceCommentIds: [], outcome: 'no_consensus' },
+    }),
+  } as never;
+
+  assert.strictEqual(await dispatchMainDiscussion(deps, action, run), 'no_change');
+  assert.strictEqual(postCalls, 0, '期限未到且票數不足時不得貼出結論或佔用 action key');
+  db.close();
+}
+
 async function main(): Promise<void> {
   await testInterveneCheckpointsEvidence();
   await testConclusionFingerprintsPostedCommentWithoutChangingStatus();
+  await testConclusionBeforeDeadlineWithoutConsensusIsNotPosted();
 }
 
 main()
