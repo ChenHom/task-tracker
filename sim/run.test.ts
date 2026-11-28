@@ -1748,8 +1748,9 @@ const commitMemberWorkSource = source.match(/(?:export )?function commitMemberWo
 assert.ok(
   commitMemberWorkSource.includes("git(['add', '-A', '--', ...memberWorktreePathspecs()], wt(m))")
     && memberWorktreePathspecs()[0] === '.'
-    && !memberWorktreePathspecs().some((pathspec) => pathspec.includes('node_modules')),
-  'driver 只能 stage 根目錄；不得明確點名被 .gitignore 忽略的 node_modules',
+    && !memberWorktreePathspecs().some((pathspec) => pathspec.includes('node_modules'))
+    && commitMemberWorkSource.includes("git(['reset', '-q', '--', 'node_modules', ':(glob)**/node_modules'], wt(m))"),
+  'driver 不得在 add 時點名被 .gitignore 忽略的 node_modules，且必須在 add 後退出 index',
 );
 assert.ok(
   !commitMemberWorkSource.includes("git(['add', '-A'], wt(m))"),
@@ -2275,34 +2276,37 @@ assert.throws(() => validateGitRootFacts('/tmp/repo', '/tmp/repo', 'feature/test
   );
 }
 
-// ── driver commit：裸 node_modules ignore 加 symlink 時仍可提交正常 task 檔 ──
+// ── driver commit：任何 node_modules ignore 寫法（或未忽略）加 symlink 時仍可提交正常 task 檔 ──
 {
   const workRoot = join(ROOT, 'sim-work');
   mkdirSync(workRoot, { recursive: true });
-  const repo = mkdtempSync(join(workRoot, 'member-commit-guard-'));
-  const user = basename(repo);
-  const dependencyTarget = mkdtempSync(join(tmpdir(), 'member-commit-deps-'));
-  const g = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
-  const member: Member = {
-    email: `${user}@test.local`, name: 't', user, runner: 'codex', model: 'test-model', profile: 'test',
-  };
-  g(['init', '-b', `sim/${user}`]);
-  g(['config', 'user.email', 't@t']);
-  g(['config', 'user.name', 't']);
-  writeFileSync(join(repo, '.gitignore'), 'node_modules\n');
-  writeFileSync(join(repo, 'app.ts'), 'export const version = 1;\n');
-  g(['add', '.']);
-  g(['commit', '-m', 'base']);
-  try {
-    symlinkSync(dependencyTarget, join(repo, 'node_modules'));
-    writeFileSync(join(repo, 'app.ts'), 'export const version = 2;\n');
-    assert.strictEqual(commitMemberWork(member, 1, 'test-model'), true);
-    assert.deepStrictEqual(g(['show', '--format=', '--name-only', 'HEAD']).split('\n').filter(Boolean), ['app.ts']);
-    assert.strictEqual(hasNonDependencyWorktreeChanges(g(['status', '--porcelain'])), false);
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(dependencyTarget, { recursive: true, force: true });
+  for (const [label, ignoreRule] of [['bare', 'node_modules\n'], ['slash', 'node_modules/\n'], ['none', '']] as const) {
+    const repo = mkdtempSync(join(workRoot, `member-commit-${label}-`));
+    const user = basename(repo);
+    const dependencyTarget = mkdtempSync(join(tmpdir(), 'member-commit-deps-'));
+    const g = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+    const member: Member = {
+      email: `${user}@test.local`, name: 't', user, runner: 'codex', model: 'test-model', profile: 'test',
+    };
+    g(['init', '-b', `sim/${user}`]);
+    g(['config', 'user.email', 't@t']);
+    g(['config', 'user.name', 't']);
+    if (ignoreRule) writeFileSync(join(repo, '.gitignore'), ignoreRule);
+    writeFileSync(join(repo, 'app.ts'), 'export const version = 1;\n');
+    g(['add', '.']);
+    g(['commit', '-m', 'base']);
+    try {
+      symlinkSync(dependencyTarget, join(repo, 'node_modules'));
+      writeFileSync(join(repo, 'app.ts'), 'export const version = 2;\n');
+      assert.strictEqual(commitMemberWork(member, 1, 'test-model'), true, `${label} ignore rule must permit driver commit`);
+      assert.deepStrictEqual(g(['show', '--format=', '--name-only', 'HEAD']).split('\n').filter(Boolean), ['app.ts']);
+      assert.strictEqual(g(['diff', '--cached', '--name-only']), '', 'node_modules must not remain staged');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(dependencyTarget, { recursive: true, force: true });
+    }
   }
+  rmSync(workRoot, { recursive: true, force: true });
 }
 
 {

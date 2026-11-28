@@ -287,8 +287,6 @@ export function hasNonDependencyWorktreeChanges(status: string): boolean {
 }
 
 export function memberWorktreePathspecs(): string[] {
-  // Do not explicitly exclude node_modules: a bare `node_modules` .gitignore
-  // rule then makes git add reject the pathspec. Ignored dependencies stay out.
   return [
     '.',
     ':(exclude).comment-payload.json',
@@ -2833,6 +2831,9 @@ export function commitMemberWork(m: Member, round: number, model: string): boole
   }
   try {
     git(['add', '-A', '--', ...memberWorktreePathspecs()], wt(m));
+    // `git add` must not name node_modules: a bare ignore rule rejects it.
+    // Reset it afterward so an unignored dependency symlink cannot be committed.
+    git(['reset', '-q', '--', 'node_modules', ':(glob)**/node_modules'], wt(m));
   } catch (error) {
     recordMemberCommitFailure(wt(m), error);
     throw error;
