@@ -237,6 +237,11 @@ assert.ok(
 assert.ok(oPrompt.includes('說明文字放在 rationale'), 'owner prompt 必須指示 outcome 說明放在 rationale');
 // agent.ts 會在 accept 時要求 rationale 引用 head SHA，prompt 必須先講清楚
 assert.ok(oPrompt.includes(`引用 head SHA deadbeefcafe`), 'owner prompt 必須要求 accept 引用 head SHA');
+const dispatchPrompt = ownerPrompt({
+  taskId: 'dispatch-task', acceptanceCriteria: '派工', comments: [], reviewedHeadSha: '', worktreePath: '', purpose: 'dispatch',
+});
+assert.ok(dispatchPrompt.includes('這是派工決策'), '派工 prompt 必須明示是派工決策');
+assert.ok(!dispatchPrompt.includes('待驗收的 head SHA：'), '派工 prompt 不得混入待驗收 head SHA');
 
 for (const [kind, reviewedHeadSha, worktreePath] of [
   ['review', 'reviewed-head-sha', '/tmp/wt'],

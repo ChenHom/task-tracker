@@ -1223,12 +1223,11 @@ async function dispatchOwnerDispatch(
   run: TaskRun,
   claimedAssigneesThisIteration: Set<string>,
 ): Promise<'progressed' | 'no_change'> {
-  const members = await deps.ownerClient.listMembers(action.workspaceId);
-  const assigneeId = resolveDispatchAssignee(members, snapshot.tasks, [OWNER_EMAIL, USER09_EMAIL], claimedAssigneesThisIteration);
-  if (!assigneeId) return 'no_change';
-
   const task = snapshot.tasks.find((t) => t.taskId === action.taskId);
   if (!task) return 'no_change';
+  const members = await deps.ownerClient.listMembers(action.workspaceId);
+  const assigneeId = task.assigneeId ?? resolveDispatchAssignee(members, snapshot.tasks, [OWNER_EMAIL, USER09_EMAIL], claimedAssigneesThisIteration);
+  if (!assigneeId) return 'no_change';
 
   // Owner 的派工理由由 AI session 產生，而且真的會被使用——貼成一則 `【OWNER派工】`
   // 留言（呼應 dispatchOwnerReview 的 `【OWNER退回】`、dispatchMainDiscussion 的
@@ -1245,8 +1244,9 @@ async function dispatchOwnerDispatch(
     comments: comments.map((comment) => comment.content),
     reviewedHeadSha: '',
     worktreePath: '',
+    purpose: 'dispatch',
   });
-  if (decision) {
+  if (decision?.action === 'dispatch') {
     const noticeKey = `dispatch_notice:${action.taskId}:${assigneeId}:${evidenceKey}`;
     await withAction(deps, noticeKey, 'dispatch_notice', action.taskId, async () => {
       await deps.ownerClient.postCommentOnce(action.taskId, `【OWNER派工】${decision.rationale}\naction_key: ${noticeKey}`, noticeKey);
