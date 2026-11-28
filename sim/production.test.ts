@@ -152,7 +152,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { runMigrations } from '../src/schema';
 import { enqueueHeartbeat, finishRun, markRunRunning, prepareRun, type FinishRunInput, type PrepareRunInput } from '../src/goalRun';
 import { trackGoalRunAttempt } from './goalUsage';
-import { applyMemberAttemptTransition, memberReportAuthor, assignAndStartDoing, dispatchOwnerReview, sendBackIntegrationConflict, coordinatorChildEnvironment, depsForTask, execAllowlistedCommand, goalRunTriggerRef, productionMemberAdapter, resolveGoalRoutes, withAction } from './production';
+import { applyMemberAttemptTransition, memberReportAuthor, assignAndStartDoing, dispatchOwnerReview, sendBackIntegrationConflict, coordinatorChildEnvironment, depsForTask, execAllowlistedCommand, goalRunTriggerRef, productionMemberAdapter, resolveGoalRoutes, verificationCommandsForTask, withAction } from './production';
 
 assert.deepStrictEqual(coordinatorChildEnvironment({ PATH: '/bin', TASK_TRACKER_COORDINATOR_TOKEN: 'secret' }), { PATH: '/bin' });
 
@@ -2468,6 +2468,19 @@ async function runGitTests(): Promise<void> {
     ]) {
       assert.strictEqual(isAllowedVerificationCommand(cmd), false, `必須拒絕：${cmd}`);
     }
+
+    assert.deepStrictEqual(
+      verificationCommandsForTask({ taskId: 'plain-task', goalId: null } as TaskSnapshot, new Map()),
+      ['npx tsc --noEmit', 'npm test'],
+      '非 Goal task 必須取得可用的預設驗證指令',
+    );
+    assert.deepStrictEqual(
+      verificationCommandsForTask({ taskId: 'goal-task', goalId: 'goal-1' } as TaskSnapshot, new Map([
+        ['goal-task', ['npm test', 'rm -rf /']],
+      ])),
+      ['npm test'],
+      'Goal task 仍只使用 registry checks，並套用全域 allowlist',
+    );
 
     // -------------------------------------------------------------------------
     // 舊 branch（sim/user02..sim/user06）只能進 manifest：git.ts 自己的原始碼
