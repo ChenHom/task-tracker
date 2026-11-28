@@ -2306,7 +2306,6 @@ assert.throws(() => validateGitRootFacts('/tmp/repo', '/tmp/repo', 'feature/test
       rmSync(dependencyTarget, { recursive: true, force: true });
     }
   }
-  rmSync(workRoot, { recursive: true, force: true });
 }
 
 {
