@@ -3390,6 +3390,39 @@ async function runDeployTests(): Promise<void> {
   }
 
   // ---------------------------------------------------------------------------
+  // A1b：Type=oneshot 執行中是 activating，不是已完成。即使 Result 尚顯示 success、
+  //     deployed_rev 還沒更新，也必須繼續等待，不能據此自動 revert。
+  // ---------------------------------------------------------------------------
+  {
+    const clock = makeFakeClock(0);
+    const baseline: DeployWaitBaseline = { invocationId: 'inv-0', execMainStartTimestampMonotonic: 1000 };
+    const seq = makeReadbackSequence(clock, [
+      { advanceMs: 5000, reading: () => makeReadback({ invocationId: 'inv-1', execMainStartTimestampMonotonic: 2000, serviceActiveState: 'activating', result: 'success', execMainStatus: 0, deployedRev: 'old-sha' }) },
+      { advanceMs: 5000, reading: () => makeReadback({ invocationId: 'inv-1', execMainStartTimestampMonotonic: 2000, serviceActiveState: 'inactive', result: 'success', execMainStatus: 0, deployedRev: 'target-sha' }) },
+    ]);
+    let healthCalls = 0;
+    const result = await waitForDeployment({
+      targetSha: 'target-sha',
+      baseline,
+      getReadback: seq.fn,
+      checkHealth: async () => {
+        healthCalls++;
+        return makeHealth({ rev: 'target-sha' });
+      },
+      now: clock.now,
+      sleep: noSleep,
+    });
+    assert.strictEqual(result.outcome, 'success', 'activating 的舊 deployed_rev 必須繼續等待，不得判定 deployment failure');
+    assert.strictEqual(seq.callCount(), 2, 'activating readback 後必須繼續 poll 到 invocation 結束');
+    assert.strictEqual(healthCalls, 1, 'activating readback 不得提前呼叫 health check');
+    assert.throws(
+      () => assertSystemdReadyForDeploy(makeReadback({ serviceActiveState: 'activating' }), 'activating preflight'),
+      /activating/,
+      'activating 代表前一輪 oneshot 尚在執行，preflight 必須拒絕新的 merge 或 revert',
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // A2：path-triggered invocation failure（result != success）——不逾時、快速失敗，
   //     且絕不能因為「還是查一下 health」而多打一次 health（invocation 本身已經
   //     失敗，後面的檢查在邏輯上不可能成立，不需要真的呼叫）。

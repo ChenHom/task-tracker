@@ -453,7 +453,7 @@ export const DEPLOY_WAIT_TIMEOUT_MS = 35 * 60 * 1000;
 export interface SystemdReadback {
   /** `sim-autodeploy.path` 目前是否為 active（沒有它，merge／revert 完全不會被觸發）。 */
   pathActive: boolean;
-  /** `sim-autodeploy.service` 目前的 ActiveState，正常情況只會是 'active' 或 'inactive'。 */
+  /** `sim-autodeploy.service` 目前的 ActiveState；Type=oneshot 執行中會是 'activating'。 */
   serviceActiveState: string;
   /** 這次（或上一次）invocation 的 systemd InvocationID。 */
   invocationId: string;
@@ -515,6 +515,10 @@ export interface WaitForDeploymentInput {
   pollIntervalMs?: number;
 }
 
+function serviceInvocationFinished(activeState: string): boolean {
+  return activeState === 'inactive' || activeState === 'failed';
+}
+
 function isNewFinishedInvocation(reading: SystemdReadback, baseline: DeployWaitBaseline): boolean {
   // 兩個訊號都必須同時成立才算「真的出現新一輪 invocation」：只看 timestamp 遞增，
   // 萬一注入的假資料打錯只改了一個欄位，也不會被誤判成新的一輪；只看 invocationId
@@ -525,7 +529,7 @@ function isNewFinishedInvocation(reading: SystemdReadback, baseline: DeployWaitB
   const invocationChanged = reading.invocationId !== baseline.invocationId;
   const timestampAdvanced = reading.execMainStartTimestampMonotonic > baseline.execMainStartTimestampMonotonic;
   if (!invocationChanged || !timestampAdvanced) return false;
-  return reading.serviceActiveState !== 'active';
+  return serviceInvocationFinished(reading.serviceActiveState);
 }
 
 /** 一輪新 invocation 真的結束了：檢查它自己的 Result／ExecMainStatus，再核對 deployed_rev 與 health rev。 */
@@ -592,13 +596,13 @@ async function resolveDeployWaitTimeout(
       };
     }
   }
-  if (reading.serviceActiveState === 'active') {
+  if (!serviceInvocationFinished(reading.serviceActiveState)) {
     return {
       outcome: 'deployment_indeterminate',
       targetSha,
       reason:
         `等待 ${DEPLOY_WAIT_TIMEOUT_MS}ms 後逾時：deployed_rev=${reading.deployedRev}（要求 ${targetSha}），` +
-        `但 sim-autodeploy.service 仍是 active——決議延後到下一個 tick 以同一 target SHA 重新 readback`,
+        `但 sim-autodeploy.service 仍是 ${reading.serviceActiveState}——決議延後到下一個 tick 以同一 target SHA 重新 readback`,
     };
   }
   return {
@@ -606,7 +610,7 @@ async function resolveDeployWaitTimeout(
     targetSha,
     reason:
       `等待 ${DEPLOY_WAIT_TIMEOUT_MS}ms 後逾時：deployed_rev=${reading.deployedRev}（要求 ${targetSha}），` +
-      `且 sim-autodeploy.service 已 inactive——確認 .path 觸發遺漏`,
+      `且 sim-autodeploy.service 已是 ${reading.serviceActiveState}——確認 .path 觸發遺漏`,
   };
 }
 
@@ -648,7 +652,8 @@ export async function waitForDeployment(input: WaitForDeploymentInput): Promise<
 
 /**
  * merge／revert 前的必要前置條件：`.path` 必須 active（沒有它就沒有任何觸發器在監看
- * ref 變化），`.service` 必須不是 active（代表沒有前一輪 invocation 可能還在跑）。
+ * ref 變化），`.service` 必須已結束（inactive 或 failed；activating 仍代表前一輪 invocation
+ * 可能還在跑）。
  * 不符合就直接 throw，呼叫端必須在丟出這個之後完全不做任何 mutation（不 merge、
  * 不 revert）。這裡永遠不會、也不允許把「不符合」偷偷改成呼叫 `systemctl start`
  * 去讓它符合——這個檔案沒有任何路徑會建構 systemctl 的 start 指令。
@@ -657,8 +662,8 @@ export function assertSystemdReadyForDeploy(readback: SystemdReadback, label: st
   if (!readback.pathActive) {
     throw new Error(`${label}: sim-autodeploy.path 不是 active——沒有可觸發部署的機制，拒絕繼續`);
   }
-  if (readback.serviceActiveState === 'active') {
-    throw new Error(`${label}: sim-autodeploy.service 仍是 active——可能還有前一輪 invocation 在跑，拒絕繼續`);
+  if (!serviceInvocationFinished(readback.serviceActiveState)) {
+    throw new Error(`${label}: sim-autodeploy.service 仍是 ${readback.serviceActiveState}——可能還有前一輪 invocation 在跑，拒絕繼續`);
   }
 }
 
