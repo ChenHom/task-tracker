@@ -773,6 +773,13 @@ export function depsForTask(deps: ResolvedDeps, task: TaskSnapshot | undefined):
     : deps;
 }
 
+const NON_GOAL_VERIFICATION_COMMANDS = ['npx tsc --noEmit', 'npm test'] as const;
+
+export function verificationCommandsForTask(task: TaskSnapshot, taskChecks: ReadonlyMap<string, string[]>): string[] {
+  const commands = task.goalId ? taskChecks.get(task.taskId) ?? [] : NON_GOAL_VERIFICATION_COMMANDS;
+  return commands.filter(isAllowedVerificationCommand);
+}
+
 /**
  * Goal Agent 的 primary／fallback 路線。repo 設 claudeOnly=true 時，codex 讀得到整台機器的憑證、agy 不吃 denyRead／network：
  * primary 不是 claude → primaryDenied（呼叫端不得執行，也不得改用別的模型）；fallback 不是 claude → 一律丟掉。
@@ -1672,7 +1679,7 @@ async function dispatchMemberWork(deps: ResolvedDeps, action: CoordinatorAction,
       worktreePath,
       allowedPrefixes: deps.allowedPrefixes,
       // registry checks 取與全域 allowlist 的交集當 task 宣告的驗證指令，否則 prompt 會顯示「（無）」。
-      verificationCommandAllowlist: (deps.taskChecks.get(action.taskId) ?? []).filter(isAllowedVerificationCommand),
+      verificationCommandAllowlist: verificationCommandsForTask(task, deps.taskChecks),
       acceptanceCriteria: task.description ? `${task.title}\n\n${task.description}` : task.title,
       comments,
       workCommands: deps.workCommands,
