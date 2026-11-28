@@ -18,6 +18,8 @@ import { join, dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { loadRepoRegistry, type RegisteredRepo, type SeedFile } from '../src/repoRegistry';
+import { canConcludeMainDiscussion, parseDecision } from '../src/mainDiscussion';
+import { getProfile } from '../src/profile';
 
 import {
   openCoordinatorState,
@@ -2056,7 +2058,8 @@ export async function dispatchOwnerReview(deps: ResolvedDeps, action: Coordinato
 
 export async function dispatchMainDiscussion(deps: ResolvedDeps, action: CoordinatorAction, run: TaskRun): Promise<'progressed' | 'no_change'> {
   const currentTask = await deps.ownerClient.getTask(action.taskId);
-  const comments = (await deps.ownerClient.listComments(action.taskId)).map((c) => c.content);
+  const commentRows = await deps.ownerClient.listComments(action.taskId);
+  const comments = commentRows.map((comment) => comment.content);
 
   // 同上：沒有真實 worktree 可能被誤改，直接呼叫原始 runner，不經過唯讀驗證包裝層。
   const { decision } = await deps.runOwnerSession!({
@@ -2072,12 +2075,26 @@ export async function dispatchMainDiscussion(deps: ResolvedDeps, action: Coordin
   if (decision?.action === 'conclude-discussion') {
     const outcome = decision.outcome ?? 'no_consensus';
     const marker = outcome === 'implement' ? '【結論】' : outcome === 'no_implementation' ? '【結論：不實作】' : '【未達共識】';
-    const key = `main_discussion_conclusion:${action.taskId}`;
-    await withAction(deps, key, 'main_discussion_conclusion', action.taskId, async () => {
-      await deps.ownerClient.postCommentOnce(action.taskId, `${marker}\n${decision.rationale}\naction_key: ${key}`, key);
-    });
-    detail = `主討論收尾：${marker}`;
-    result = 'progressed';
+    const profile = getProfile();
+    const members = await deps.ownerClient.listMembers(MAIN_WORKSPACE_ID);
+    const ownerId = members.find((member) => member.email === profile.mainOwnerEmail && member.role === 'Owner')?.userId ?? null;
+    const bossId = members.find((member) => member.email === profile.adminEmail)?.userId ?? null;
+    const eligibleVoterIds = new Set(members.filter((member) => member.role === 'Commenter' || member.role === 'Admin').map((member) => member.userId));
+    if (canConcludeMainDiscussion(commentRows, ownerId, bossId, eligibleVoterIds, deps.now())) {
+      const key = `main_discussion_conclusion:${action.taskId}`;
+      const content = outcome === 'no_consensus'
+        ? `${marker}\n尚未解決的分歧：${decision.rationale}\n缺少的確認或資訊：尚待成員補充可驗證資訊\n下次重新思考前的建議：補齊資訊後重新討論\naction_key: ${key}`
+        : `${marker}\n${decision.rationale}\naction_key: ${key}`;
+      if (parseDecision(content) !== null) {
+        await withAction(deps, key, 'main_discussion_conclusion', action.taskId, async () => {
+          await deps.ownerClient.postCommentOnce(action.taskId, content, key);
+        });
+        detail = `主討論收尾：${marker}`;
+        result = 'progressed';
+      }
+    } else {
+      detail = '主討論尚未符合期限或共識門檻，未貼結論';
+    }
   }
 
   const currentEvidence = await buildTaskEvidence(deps.ownerClient, currentTask);

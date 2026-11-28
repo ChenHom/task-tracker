@@ -62,6 +62,12 @@ interface OrderedComment {
   created_at: string;
 }
 
+export interface MainDiscussionComment {
+  userId: string;
+  content: string;
+  createdAt: string;
+}
+
 interface MainTaskContext {
   workspace_id: string;
   title: string;
@@ -100,6 +106,34 @@ function getEligibleVoterIds(database: DatabaseSync): ReadonlySet<string> {
 
 function isMarker(content: string, marker: string): boolean {
   return content.startsWith(marker);
+}
+
+export function canConcludeMainDiscussion(
+  comments: readonly MainDiscussionComment[],
+  ownerId: string | null,
+  bossId: string | null,
+  eligibleVoterIds: ReadonlySet<string>,
+  now = new Date(),
+): boolean {
+  if (!ownerId) return false;
+  let thoughtIndex = -1;
+  for (let index = comments.length - 1; index >= 0; index--) {
+    const comment = comments[index];
+    if (comment.userId === ownerId && isStructuredOwnerThought(comment.content)) {
+      thoughtIndex = index;
+      break;
+    }
+  }
+  if (thoughtIndex < 0) return false;
+  const deadlineAt = Date.parse(comments[thoughtIndex].createdAt) + MAIN_DISCUSSION_WAIT_MS;
+  if (!Number.isFinite(deadlineAt)) return false;
+  if (now.getTime() >= deadlineAt) return true;
+  const agreeingVoterIds = new Set(
+    comments.slice(thoughtIndex + 1)
+      .filter((comment) => eligibleVoterIds.has(comment.userId) && isMarker(comment.content, AGREE_MARKER))
+      .map((comment) => comment.userId),
+  );
+  return bossId !== null && agreeingVoterIds.has(bossId) && agreeingVoterIds.size >= getProfile().earlyConsensusCount;
 }
 
 export function parseDecision(content: string): MainDiscussionOutcome | null {
@@ -168,16 +202,15 @@ export function resolveMainDiscussionConclusion(
     throw new CommandError(`尚未留下合法的主工作區結論；實作請依序留下「${CONCLUSION_MARKER}」→「${handoffLine('...', '...')}」`);
   }
 
-  const deadlineAt = Date.parse(thought.created_at) + MAIN_DISCUSSION_WAIT_MS;
   const eligibleVoterIds = getEligibleVoterIds(database);
-  const agreeingVoterIds = new Set(
-    laterComments
-      .filter((comment) => eligibleVoterIds.has(comment.user_id) && isMarker(comment.content, AGREE_MARKER))
-      .map((comment) => comment.user_id),
-  );
   const bossId = getMainBossId(database, profile.adminEmail);
-  const hasEarlyConsensus = bossId !== null && agreeingVoterIds.has(bossId) && agreeingVoterIds.size >= profile.earlyConsensusCount;
-  if (!Number.isFinite(deadlineAt) || (now.getTime() < deadlineAt && !hasEarlyConsensus)) {
+  if (!canConcludeMainDiscussion(
+    comments.map((comment) => ({ userId: comment.user_id, content: comment.content, createdAt: comment.created_at })),
+    ownerId,
+    bossId,
+    eligibleVoterIds,
+    now,
+  )) {
     throw new CommandError(`主工作區討論尚未達成${profile.earlyConsensusLabel}的「${AGREE_MARKER}」（須含 ${profile.adminEmail}），請等待固定 ${MAIN_DISCUSSION_WAIT_DAYS} 天期限到達`);
   }
 
