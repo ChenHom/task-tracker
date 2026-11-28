@@ -1878,7 +1878,6 @@ assert.deepStrictEqual(
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });
-    rmSync(workRoot, { recursive: true, force: true });
   }
 }
 
@@ -2374,7 +2373,6 @@ assert.throws(() => validateGitRootFacts('/tmp/repo', '/tmp/repo', 'feature/test
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });
-    rmSync(workRoot, { recursive: true, force: true });
   }
 }
 
@@ -2429,7 +2427,6 @@ assert.throws(() => validateGitRootFacts('/tmp/repo', '/tmp/repo', 'feature/test
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });
-    rmSync(workRoot, { recursive: true, force: true });
   }
 }
 
@@ -2483,7 +2480,6 @@ assert.throws(() => validateGitRootFacts('/tmp/repo', '/tmp/repo', 'feature/test
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });
-    rmSync(workRoot, { recursive: true, force: true });
   }
 }
 
@@ -2541,7 +2537,6 @@ assert.throws(() => validateGitRootFacts('/tmp/repo', '/tmp/repo', 'feature/test
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });
-    rmSync(workRoot, { recursive: true, force: true });
   }
 }
 
@@ -2586,7 +2581,6 @@ assert.throws(() => validateGitRootFacts('/tmp/repo', '/tmp/repo', 'feature/test
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });
-    rmSync(workRoot, { recursive: true, force: true });
   }
 }
 
