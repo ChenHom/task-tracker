@@ -1747,8 +1747,11 @@ assert.strictEqual(
 );
 const commitMemberWorkSource = source.match(/(?:export )?function commitMemberWork\(m: Member, round: number, model: string\): boolean \{[\s\S]*?\n\}/)?.[0] ?? '';
 assert.ok(
-  commitMemberWorkSource.includes("git(['add', '-A', '--', ...memberWorktreePathspecs()], wt(m))"),
-  'driver 代 commit 必須以排除 node_modules 的 pathspec stage，不能再無差別 git add -A',
+  commitMemberWorkSource.includes("git(['add', '-A', '--', ...memberWorktreePathspecs()], wt(m))")
+    && memberWorktreePathspecs()[0] === '.'
+    && !memberWorktreePathspecs().some((pathspec) => pathspec.includes('node_modules'))
+    && commitMemberWorkSource.includes("git(['reset', '-q', '--', 'node_modules', ':(glob)**/node_modules'], wt(m))"),
+  'driver 不得在 add 時點名被 .gitignore 忽略的 node_modules，且必須在 add 後退出 index',
 );
 assert.ok(
   !commitMemberWorkSource.includes("git(['add', '-A'], wt(m))"),
@@ -1815,6 +1818,7 @@ const packetMarkdown = formatReviewPacket({
   memberEmail: 'user02@test.local',
   ahead: 2,
   dirty: true,
+  failureReason: 'driver 代 commit 失敗：git diff --cached --check',
   commits: ['abc123 feat: example'],
   changedFiles: ['src/auth.ts'],
   disallowedFiles: ['.c1.json'],
@@ -1827,6 +1831,7 @@ assert.ok(packetMarkdown.includes('sim/user02'));
 assert.ok(packetMarkdown.includes('tsc: PASS'));
 assert.ok(packetMarkdown.includes('test: SKIP'));
 assert.ok(packetMarkdown.includes('dirty: yes'));
+assert.ok(packetMarkdown.includes('driver commit failure: driver 代 commit 失敗：git diff --cached --check'));
 assert.ok(packetMarkdown.includes('src/auth.ts'));
 assert.ok(packetMarkdown.includes('Disallowed Files'));
 assert.ok(packetMarkdown.includes('.c1.json'));
@@ -1875,6 +1880,21 @@ assert.deepStrictEqual(
       g(['show', '--format=', '--name-only', 'HEAD']).split('\n').filter(Boolean),
       ['docs/new.md', 'public/new.js', 'src/new.ts'],
       'src/public/docs 新檔案應可由 driver 代 commit',
+    );
+    writeFileSync(join(repo, 'src/new.ts'), 'export const value = 2; \n');
+    assert.throws(
+      () => commitMemberWork(member, 2, 'test-model'),
+      (error: unknown) => {
+        assert.ok(error instanceof Error, 'git diff --cached --check 必須回傳 Error');
+        assert.match(String((error as NodeJS.ErrnoException & { stdout?: unknown }).stdout), /trailing whitespace/);
+        return true;
+      },
+      'cached diff 有行尾空白時 driver 必須拒絕代 commit',
+    );
+    assert.match(
+      readFileSync(join(repo, '.git', 'sim-driver-commit-failure.txt'), 'utf8'),
+      /driver 代 commit 失敗：/,
+      '失敗原因檔必須寫在 member worktree 的 git 目錄下',
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -1952,6 +1972,8 @@ assert.strictEqual(hasReviewChanges(0, false), false);
 assert.strictEqual(allChecksPass(dirtyChecks.tsc, dirtyChecks.test), false);
 assert.strictEqual(dirtyChecks.tsc.status, 'fail');
 assert.match(readFileSync(dirtyTsc, 'utf8'), /不可視為工作佚失/);
+const commitFailureChecks = dirtyReviewChecks(dirtyTsc, dirtyTest, 'driver 代 commit 失敗：git diff --cached --check');
+assert.match(readFileSync(commitFailureChecks.tsc.outputPath, 'utf8'), /git diff --cached --check/);
 
 // 殘留 branch 只有在對應 task 仍是 open 時才值得重跑 CI；Done/Archived 不該再耗 owner 預跑。
 {
@@ -2269,33 +2291,36 @@ assert.throws(() => validateGitRootFacts('/tmp/repo', '/tmp/repo', 'feature/test
   );
 }
 
-// ── driver commit：node_modules symlink 不得進 index，正常 task 檔仍可提交 ──
+// ── driver commit：任何 node_modules ignore 寫法（或未忽略）加 symlink 時仍可提交正常 task 檔 ──
 {
-  const repo = mkdtempSync(join(tmpdir(), 'member-commit-guard-'));
-  const dependencyTarget = mkdtempSync(join(tmpdir(), 'member-commit-deps-'));
-  const g = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
-  g(['init', '-b', 'master']);
-  g(['config', 'user.email', 't@t']);
-  g(['config', 'user.name', 't']);
-  writeFileSync(join(repo, 'app.ts'), 'export const version = 1;\n');
-  g(['add', '.']);
-  g(['commit', '-m', 'base']);
-  symlinkSync(dependencyTarget, join(repo, 'node_modules'));
-  writeFileSync(join(repo, 'app.ts'), 'export const version = 2;\n');
-  assert.strictEqual(
-    hasNonDependencyWorktreeChanges(g(['status', '--porcelain'])),
-    true,
-    '正常 task 檔與 node_modules symlink 並存時，driver 仍必須處理正常修改',
-  );
-  g(['add', '-A', '--', ...memberWorktreePathspecs()]);
-  assert.deepStrictEqual(g(['diff', '--cached', '--name-only']).split('\n').filter(Boolean), ['app.ts']);
-  g(['commit', '-m', 'task change']);
-  assert.deepStrictEqual(g(['show', '--format=', '--name-only', 'HEAD']).split('\n').filter(Boolean), ['app.ts']);
-  assert.strictEqual(
-    hasNonDependencyWorktreeChanges(g(['status', '--porcelain'])),
-    false,
-    '只剩 node_modules symlink 時不可視為待提交的 member 工作成果',
-  );
+  const workRoot = join(ROOT, 'sim-work');
+  mkdirSync(workRoot, { recursive: true });
+  for (const [label, ignoreRule] of [['bare', 'node_modules\n'], ['slash', 'node_modules/\n'], ['none', '']] as const) {
+    const repo = mkdtempSync(join(workRoot, `member-commit-${label}-`));
+    const user = basename(repo);
+    const dependencyTarget = mkdtempSync(join(tmpdir(), 'member-commit-deps-'));
+    const g = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+    const member: Member = {
+      email: `${user}@test.local`, name: 't', user, runner: 'codex', model: 'test-model', profile: 'test',
+    };
+    g(['init', '-b', `sim/${user}`]);
+    g(['config', 'user.email', 't@t']);
+    g(['config', 'user.name', 't']);
+    if (ignoreRule) writeFileSync(join(repo, '.gitignore'), ignoreRule);
+    writeFileSync(join(repo, 'app.ts'), 'export const version = 1;\n');
+    g(['add', '.']);
+    g(['commit', '-m', 'base']);
+    try {
+      symlinkSync(dependencyTarget, join(repo, 'node_modules'));
+      writeFileSync(join(repo, 'app.ts'), 'export const version = 2;\n');
+      assert.strictEqual(commitMemberWork(member, 1, 'test-model'), true, `${label} ignore rule must permit driver commit`);
+      assert.deepStrictEqual(g(['show', '--format=', '--name-only', 'HEAD']).split('\n').filter(Boolean), ['app.ts']);
+      assert.strictEqual(g(['diff', '--cached', '--name-only']), '', 'node_modules must not remain staged');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(dependencyTarget, { recursive: true, force: true });
+    }
+  }
 }
 
 {

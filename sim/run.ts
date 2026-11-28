@@ -289,15 +289,13 @@ export function hasNonDependencyWorktreeChanges(status: string): boolean {
 export function memberWorktreePathspecs(): string[] {
   return [
     '.',
-    ':(exclude)node_modules',
-    ':(exclude)**/node_modules',
     ':(exclude).comment-payload.json',
     ':(exclude)**/.comment-payload.json',
   ];
 }
 
-export function dirtyReviewChecks(tscPath: string, testPath: string): { tsc: CommandCheck; test: CommandCheck } {
-  const message = 'worktree 有未提交 diff（前一個 session 失敗或逾時）；driver 未執行 CI，也不可視為工作佚失。請退回 Doing 後續作。\n';
+export function dirtyReviewChecks(tscPath: string, testPath: string, reason?: string): { tsc: CommandCheck; test: CommandCheck } {
+  const message = `${reason ?? 'worktree 有未提交 diff（前一個 session 失敗或逾時）'}；driver 未執行 CI，也不可視為工作佚失。請退回 Doing 後續作。\n`;
   writeFileSync(tscPath, message);
   writeFileSync(testPath, message);
   return {
@@ -325,6 +323,7 @@ export interface BranchReviewPacket {
   commits: string[];
   changedFiles: string[];
   disallowedFiles: string[];
+  failureReason?: string;
   diffstat: string;
   tsc: CommandCheck;
   test: CommandCheck;
@@ -2628,7 +2627,8 @@ function ownerClosePrompt(wsId: string, tag: string, verified: BranchReviewPacke
     const packet = packetByBranch.get(branch(m));
     if (!packet || (!hasReviewChanges(packet.ahead, packet.dirty) && !packet.disallowedFiles.length)) return `- ${m.name} / ${branch(m)}: 無 commit`;
     const blocked = packet.disallowedFiles.length ? ` + BLOCKED: ${packet.disallowedFiles.join('、')}` : '';
-    return `- ${m.name} / ${packet.branch}: tsc ${checkLabel(packet.tsc)}, test ${checkLabel(packet.test)}, ${packet.ahead} commits${packet.dirty ? ' + 未提交 diff' : ''}${blocked}, ${packet.changedFiles.length} files changed, packet: ${packet.packetPath}`;
+    const commitFailure = packet.failureReason ? ` + ${packet.failureReason}` : '';
+    return `- ${m.name} / ${packet.branch}: tsc ${checkLabel(packet.tsc)}, test ${checkLabel(packet.test)}, ${packet.ahead} commits${packet.dirty ? ' + 未提交 diff' : ''}${blocked}${commitFailure}, ${packet.changedFiles.length} files changed, packet: ${packet.packetPath}`;
   }).join('\n');
   const integrationStep = scenario.repoRoot === BRAIN_ROOT
     ? '3. 全部 merge 完成後，對「有被改動的子專案」各跑一次它自己的驗證（有 package.json+test script 就在該目錄 npm test；有 tsconfig 就 npx tsc --noEmit）做整合驗證；若失敗，git log 找出問題 merge、git reset --hard <該 merge 前> 退回它、在對應 task 留言退回原因 + PATCH {"status":"Doing"}'
@@ -2784,6 +2784,31 @@ function memberWorktreeDirty(dir: string): boolean {
   return hasNonDependencyWorktreeChanges(git(['status', '--porcelain'], dir));
 }
 
+function memberCommitFailurePath(dir: string): string {
+  return resolve(dir, git(['rev-parse', '--git-path', 'sim-driver-commit-failure.txt'], dir));
+}
+
+function memberCommitFailureReason(dir: string): string | undefined {
+  try {
+    const path = memberCommitFailurePath(dir);
+    return existsSync(path) ? readFileSync(path, 'utf8').trim() || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function recordMemberCommitFailure(dir: string, error: unknown): void {
+  try {
+    writeFileSync(memberCommitFailurePath(dir), `driver 代 commit 失敗：${describeError(error)}\n`);
+  } catch { /* Keep the original commit failure as the actionable error. */ }
+}
+
+function clearMemberCommitFailure(dir: string): void {
+  try { unlinkSync(memberCommitFailurePath(dir)); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
 // 所有 member 都只改 worktree；driver 僅在 session 成功後統一提交，避免 runner 權限與完成語意分裂。
 export function commitMemberWork(m: Member, round: number, model: string): boolean {
   validateMemberWorktree(m);
@@ -2804,7 +2829,15 @@ export function commitMemberWork(m: Member, round: number, model: string): boole
     trace('commit.recorded', { outcome: 'refused', evidence: null, detail: `${branch(m)} 拒絕未允許檔案：${disallowed.join('、')}` });
     return false;
   }
-  git(['add', '-A', '--', ...memberWorktreePathspecs()], wt(m));
+  try {
+    git(['add', '-A', '--', ...memberWorktreePathspecs()], wt(m));
+    // `git add` must not name node_modules: a bare ignore rule rejects it.
+    // Reset it afterward so an unignored dependency symlink cannot be committed.
+    git(['reset', '-q', '--', 'node_modules', ':(glob)**/node_modules'], wt(m));
+  } catch (error) {
+    recordMemberCommitFailure(wt(m), error);
+    throw error;
+  }
   const scratchPaths = memberWorktreeScratchPaths(status);
   if (scratchPaths.length) git(['reset', '--', ...scratchPaths], wt(m));
   const staged = git(['diff', '--cached', '--name-only'], wt(m));
@@ -2823,8 +2856,14 @@ export function commitMemberWork(m: Member, round: number, model: string): boole
     trace('commit.recorded', { outcome: 'skip', evidence: null, detail: `${branch(m)} 過濾噪音／scratch 後無可提交內容` });
     return false;
   }
-  git(['diff', '--cached', '--check'], wt(m));
-  git(['commit', '-m', `feat(${m.name}/${model}): r${round} 產出（driver 代 commit）`], wt(m));
+  try {
+    git(['diff', '--cached', '--check'], wt(m));
+    git(['commit', '-m', `feat(${m.name}/${model}): r${round} 產出（driver 代 commit）`], wt(m));
+  } catch (error) {
+    recordMemberCommitFailure(wt(m), error);
+    throw error;
+  }
+  clearMemberCommitFailure(wt(m));
   const hash = git(['log', '-1', '--format=%h'], wt(m));
   trace('commit.recorded', { outcome: 'ok', evidence: { kind: 'git', ref: hash }, detail: `${branch(m)} r${round} → ${hash}` });
   return true;
@@ -2837,6 +2876,7 @@ export function formatReviewPacket(packet: BranchReviewPacket): string {
     `member: ${packet.memberName} <${packet.memberEmail}>`,
     `ahead: ${packet.ahead}`,
     `dirty: ${packet.dirty ? 'yes' : 'no'}`,
+    ...(packet.failureReason ? [`driver commit failure: ${packet.failureReason}`] : []),
     `tsc: ${checkLabel(packet.tsc)} (${packet.tsc.outputPath})`,
     `test: ${checkLabel(packet.test)} (${packet.test.outputPath})`,
     '',
@@ -2932,9 +2972,9 @@ async function verifyBranches(runDir: string, scenario: Scenario, tasks: readonl
     const packetPath = join(runDir, 'review-packets', `${packetBase}.md`);
     const tscPath = join(runDir, 'review-packets', `${packetBase}-tsc.txt`);
     const testPath = join(runDir, 'review-packets', `${packetBase}-test.txt`);
-    const base = (ahead: number, dirty = false): BranchReviewPacket => ({
+    const base = (ahead: number, dirty = false, failureReason?: string): BranchReviewPacket => ({
       branch: branch(m), memberName: m.name, memberEmail: m.email, ahead, dirty,
-      commits: [], changedFiles: [], disallowedFiles: [], diffstat: '',
+      commits: [], changedFiles: [], disallowedFiles: [], failureReason, diffstat: '',
       tsc: { status: 'skip', outputPath: tscPath }, test: { status: 'skip', outputPath: testPath }, packetPath,
     });
     if (!memberHasReviewChanges(tasks, m)) return base(0);
@@ -2942,7 +2982,7 @@ async function verifyBranches(runDir: string, scenario: Scenario, tasks: readonl
     validateMemberWorktree(m);
     const ahead = Number(git(['rev-list', '--count', `master..${branch(m)}`]));
     const dirty = memberWorktreeDirty(wt(m));
-    const packet = base(ahead, dirty);
+    const packet = base(ahead, dirty, dirty ? memberCommitFailureReason(wt(m)) : undefined);
     const allowedTopLevel = memberWorktreeAllowedTopLevel(wt(m));
     const committedAddedFiles = ahead
       ? git(['diff', '--name-only', '--diff-filter=A', `master...${branch(m)}`]).split('\n').filter(Boolean)
@@ -2968,7 +3008,7 @@ async function verifyBranches(runDir: string, scenario: Scenario, tasks: readonl
       packet.tsc = checks.tsc;
       packet.test = checks.test;
     } else if (dirty) {
-      const checks = dirtyReviewChecks(tscPath, testPath);
+      const checks = dirtyReviewChecks(tscPath, testPath, packet.failureReason);
       packet.tsc = checks.tsc;
       packet.test = checks.test;
     } else if (isBrain) {
