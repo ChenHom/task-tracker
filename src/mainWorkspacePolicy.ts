@@ -6,6 +6,7 @@ export const MAIN_OWNER_EMAIL = getProfile().mainOwnerEmail;
 // 管理者／老闆（真人）。主討論提早收尾的多數共識票中必須有他，validator 會擋，見 mainDiscussion.ts。
 export const MAIN_BOSS_EMAIL = getProfile().adminEmail;
 export const MAIN_DISCUSSION_WAIT_DAYS = 2;
+export const MAIN_DISCUSSION_WAIT_MS = MAIN_DISCUSSION_WAIT_DAYS * 24 * 60 * 60 * 1000;
 export const MAIN_DISCUSSION_PREFIX = '[討論]';
 export const MAIN_POLICY_TITLE = '[規則] 主工作區協作與交接';
 
@@ -29,6 +30,23 @@ export const REQUIRED_THOUGHT_FIELDS = [
   '初步判斷',
   '希望成員確認的問題',
 ] as const;
+
+const THOUGHT_MARKER_RE = new RegExp(`^${THOUGHT_MARKER}(?:\\r?\\n|$)`, 'u');
+
+function thoughtLineValue(content: string, label: string): string | null {
+  const match = content.match(new RegExp(`^${label}：\\s*(.+?)\\s*$`, 'mu'));
+  return match?.[1]?.trim() || null;
+}
+
+export function isStructuredOwnerThought(content: string): boolean {
+  return THOUGHT_MARKER_RE.test(content)
+    && REQUIRED_THOUGHT_FIELDS.every((label) => thoughtLineValue(content, label) !== null);
+}
+
+export function mainDiscussionDeadlineAt(ownerThoughtCreatedAt: string): number | null {
+  const createdAt = Date.parse(ownerThoughtCreatedAt);
+  return Number.isFinite(createdAt) ? createdAt + MAIN_DISCUSSION_WAIT_MS : null;
+}
 
 // 給 prompt 模板用的欄位提示。型別綁在 REQUIRED_THOUGHT_FIELDS 上，欄名改了這裡沒改就編譯失敗。
 export const THOUGHT_FIELD_HINTS: Record<(typeof REQUIRED_THOUGHT_FIELDS)[number], string> = {

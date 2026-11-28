@@ -5,6 +5,7 @@
 // node:crypto 是唯一例外——taskEvidenceFingerprint 只用它做同步、確定性的 hashing，
 // 不牽涉任何檔案／網路 I/O。
 import { createHash } from 'node:crypto';
+import { mainDiscussionDeadlineAt } from '../../src/mainWorkspacePolicy';
 import type { TaskRun, WorkPhase } from './types';
 import type { SeedFile } from '../../src/repoRegistry'; // 只取型別，不引入 repoRegistry 的 I/O
 
@@ -95,6 +96,8 @@ export interface TaskEvidence {
   commentCount: number;
   lastCommentId: string | null;
   lastCommentAt: string | null;
+  /** 最新完整 OWNER想法；只供主討論到期喚醒，不納入一般 task fingerprint。 */
+  latestOwnerThoughtAt?: string | null;
 }
 
 export type WorkClass = 'bug' | 'maintenance' | 'approved' | 'new-feature';
@@ -400,8 +403,9 @@ export function prerequisiteEvidenceFingerprint(evidence: PrerequisiteEvidence |
 
 export function mainDiscussionEvidenceFingerprint(evidence: TaskEvidence, now: Date): string {
   const evidenceFingerprint = taskEvidenceFingerprint(evidence);
-  if (!evidence.dueAt || new Date(evidence.dueAt).getTime() > now.getTime()) return evidenceFingerprint;
-  return createHash('sha256').update(JSON.stringify([evidenceFingerprint, 'past_due', evidence.dueAt])).digest('hex');
+  const deadlineAt = evidence.latestOwnerThoughtAt ? mainDiscussionDeadlineAt(evidence.latestOwnerThoughtAt) : null;
+  if (deadlineAt === null || deadlineAt > now.getTime()) return evidenceFingerprint;
+  return createHash('sha256').update(JSON.stringify([evidenceFingerprint, 'past_due', evidence.latestOwnerThoughtAt])).digest('hex');
 }
 
 function buildMainDiscussionAction(
@@ -416,7 +420,8 @@ function buildMainDiscussionAction(
   const previousFingerprint = run?.evidenceFingerprint ?? '';
   const currentFingerprint = evidence ? mainDiscussionEvidenceFingerprint(evidence, now) : '';
   const fingerprintChanged = currentFingerprint !== previousFingerprint;
-  const isPastDue = Boolean(task.dueAt) && new Date(task.dueAt as string).getTime() <= now.getTime();
+  const deadlineAt = evidence?.latestOwnerThoughtAt ? mainDiscussionDeadlineAt(evidence.latestOwnerThoughtAt) : null;
+  const isPastDue = deadlineAt !== null && deadlineAt <= now.getTime();
 
   if (run && !fingerprintChanged) return null;
 

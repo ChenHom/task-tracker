@@ -152,6 +152,11 @@ const discussionEvidence: TaskEvidence = {
   lastCommentId: 'comment-1',
   lastCommentAt: '2026-10-14T00:00:00.000Z',
 };
+assert.strictEqual(
+  taskEvidenceFingerprint({ ...discussionEvidence, latestOwnerThoughtAt: '2026-10-12T00:00:00.000Z' }),
+  taskEvidenceFingerprint(discussionEvidence),
+  '主討論到期資料不得改變一般 task 的 evidence fingerprint',
+);
 const discussionSnapshot = cutoverSnapshot([
   ...cutoverTasks(),
   discussionTask,
@@ -191,19 +196,36 @@ assert.strictEqual(
   '新增留言後應再次排主討論',
 );
 
-const overdueTask = { ...boardTask('main-discussion-overdue-g2', 'Todo'), dueAt: '2026-10-13T00:00:00.000Z' };
-const overdueEvidence: TaskEvidence = { ...discussionEvidence, taskId: overdueTask.taskId, dueAt: overdueTask.dueAt };
+const overdueTask = boardTask('main-discussion-overdue-g2', 'Todo');
+const overdueEvidence: TaskEvidence = {
+  ...discussionEvidence,
+  taskId: overdueTask.taskId,
+  latestOwnerThoughtAt: '2026-10-10T00:00:00.000Z',
+};
 const overdueSnapshot = cutoverSnapshot([...cutoverTasks(), overdueTask]);
 overdueSnapshot.taskEvidence[overdueTask.taskId] = overdueEvidence;
 overdueSnapshot.taskRuns[overdueTask.taskId] = {
   ...discussionSnapshot.taskRuns[discussionTask.taskId]!,
   taskId: overdueTask.taskId,
-  evidenceFingerprint: mainDiscussionEvidenceFingerprint(overdueEvidence, now),
+  evidenceFingerprint: mainDiscussionEvidenceFingerprint(overdueEvidence, new Date('2026-10-11T00:00:00.000Z')),
 };
+assert.strictEqual(
+  selectCoordinatorActions(overdueSnapshot, new Date('2026-10-11T00:00:00.000Z')).some(({ taskId }) => taskId === overdueTask.taskId),
+  false,
+  '期限前 checkpoint 且沒有新證據時不得再次排主討論',
+);
+assert.strictEqual(
+  selectCoordinatorActions(overdueSnapshot, now).some(({ taskId, kind }) => (
+    taskId === overdueTask.taskId && kind === 'main_discussion_owner'
+  )),
+  true,
+  '期限到達後即使沒有新留言，也必須再次排主討論',
+);
+overdueSnapshot.taskRuns[overdueTask.taskId]!.evidenceFingerprint = mainDiscussionEvidenceFingerprint(overdueEvidence, now);
 assert.deepStrictEqual(
   selectCoordinatorActions(overdueSnapshot, now).filter(({ taskId }) => taskId === overdueTask.taskId),
   [],
-  '同一 dueAt 已處理且證據未變，不得再次排主討論',
+  '到期後 checkpoint 過且證據未變，不得再次排主討論',
 );
 
 console.log('production/policy.test.ts OK');

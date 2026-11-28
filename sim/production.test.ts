@@ -1103,9 +1103,9 @@ function validPrerequisiteEvidence(): PrerequisiteEvidence {
     taskId: CUTOVER_TASKS.mainDiscussion,
     workspaceId: MAIN_WORKSPACE_ID,
     status: 'Todo',
-    dueAt: '2026-07-22T00:00:00.000Z', // 早於 NOW
+    dueAt: null,
   });
-  const pastDueEvidence = { ...evidence, dueAt: pastDueTask.dueAt };
+  const pastDueEvidence = { ...evidence, latestOwnerThoughtAt: '2026-07-21T00:00:00.000Z' };
   const pastDueSnapshot = baseSnapshot({
     tasks: [pastDueTask],
     taskRuns: {
