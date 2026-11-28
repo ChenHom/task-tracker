@@ -41,6 +41,9 @@ function evidence(comments: CommentSnapshot[]): TaskEvidence {
     commentCount: comments.length,
     lastCommentId: last?.commentId ?? null,
     lastCommentAt: last?.createdAt ?? null,
+    latestOwnerThoughtAt: comments
+      .filter((comment) => comment.userId === 'owner' && comment.content.startsWith('【OWNER想法】'))
+      .at(-1)?.createdAt ?? null,
   };
 }
 

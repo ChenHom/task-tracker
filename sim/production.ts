@@ -20,6 +20,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { loadRepoRegistry, type RegisteredRepo, type SeedFile } from '../src/repoRegistry';
 import { canConcludeMainDiscussion, parseDecision } from '../src/mainDiscussion';
 import { getProfile } from '../src/profile';
+import { isStructuredOwnerThought } from '../src/mainWorkspacePolicy';
 
 import {
   openCoordinatorState,
@@ -222,6 +223,12 @@ export async function performDiscovery(
 async function buildTaskEvidence(ownerClient: TaskTrackerClient, task: TaskSnapshot): Promise<TaskEvidence> {
   const comments = await ownerClient.listComments(task.taskId);
   const last = comments.length > 0 ? comments[comments.length - 1] : null;
+  const mainOwnerId = task.workspaceId === MAIN_WORKSPACE_ID
+    ? (await ownerClient.listMembers(MAIN_WORKSPACE_ID)).find((member) => member.email === getProfile().mainOwnerEmail)?.userId
+    : null;
+  const latestOwnerThought = comments
+    .filter((comment) => comment.userId === mainOwnerId && isStructuredOwnerThought(comment.content))
+    .at(-1);
   return {
     taskId: task.taskId,
     status: task.status,
@@ -230,6 +237,7 @@ async function buildTaskEvidence(ownerClient: TaskTrackerClient, task: TaskSnaps
     commentCount: comments.length,
     lastCommentId: last?.commentId ?? null,
     lastCommentAt: last?.createdAt ?? null,
+    latestOwnerThoughtAt: latestOwnerThought?.createdAt ?? null,
   };
 }
 

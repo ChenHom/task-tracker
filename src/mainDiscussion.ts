@@ -5,6 +5,8 @@ import {
   AGREE_MARKER,
   CONCLUSION_MARKER,
   handoffLine,
+  isStructuredOwnerThought,
+  mainDiscussionDeadlineAt,
   MAIN_DISCUSSION_WAIT_DAYS,
   MAIN_POLICY_TITLE,
   MAIN_WORKSPACE_ID,
@@ -16,19 +18,12 @@ import {
 } from './mainWorkspacePolicy';
 import { getProfile } from './profile';
 
-const MAIN_DISCUSSION_WAIT_MS = MAIN_DISCUSSION_WAIT_DAYS * 24 * 60 * 60 * 1000;
-
 function lineValue(content: string, label: string): string | null {
   const match = content.match(new RegExp(`^${label}：\\s*(.+?)\\s*$`, 'mu'));
   return match?.[1]?.trim() || null;
 }
 
 const THOUGHT_MARKER_RE = new RegExp(`^${THOUGHT_MARKER}(?:\\r?\\n|$)`, 'u');
-
-function isStructuredOwnerThought(content: string): boolean {
-  if (!THOUGHT_MARKER_RE.test(content)) return false;
-  return missingOwnerThoughtFields(content).length === 0;
-}
 
 export function missingOwnerThoughtFields(content: string): readonly string[] {
   if (!THOUGHT_MARKER_RE.test(content)) return REQUIRED_THOUGHT_FIELDS;
@@ -125,8 +120,8 @@ export function canConcludeMainDiscussion(
     }
   }
   if (thoughtIndex < 0) return false;
-  const deadlineAt = Date.parse(comments[thoughtIndex].createdAt) + MAIN_DISCUSSION_WAIT_MS;
-  if (!Number.isFinite(deadlineAt)) return false;
+  const deadlineAt = mainDiscussionDeadlineAt(comments[thoughtIndex].createdAt);
+  if (deadlineAt === null) return false;
   if (now.getTime() >= deadlineAt) return true;
   const agreeingVoterIds = new Set(
     comments.slice(thoughtIndex + 1)
