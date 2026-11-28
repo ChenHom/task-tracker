@@ -3390,6 +3390,39 @@ async function runDeployTests(): Promise<void> {
   }
 
   // ---------------------------------------------------------------------------
+  // A1a：Type=oneshot 執行時 ActiveState 是 activating，不是 active。這時新
+  // invocation 的 deployed_rev 仍是舊值，必須繼續等待，不能誤判部署失敗並 revert。
+  // ---------------------------------------------------------------------------
+  {
+    const clock = makeFakeClock(0);
+    const baseline: DeployWaitBaseline = { invocationId: 'inv-0', execMainStartTimestampMonotonic: 1000 };
+    const seq = makeReadbackSequence(clock, [
+      { advanceMs: 3000, reading: () => makeReadback({ invocationId: 'inv-1', execMainStartTimestampMonotonic: 2000, serviceActiveState: 'activating', deployedRev: 'old-sha' }) },
+      { advanceMs: 3000, reading: () => makeReadback({ invocationId: 'inv-1', execMainStartTimestampMonotonic: 2000, serviceActiveState: 'inactive', deployedRev: 'target-sha' }) },
+    ]);
+    let healthCalls = 0;
+    const result = await waitForDeployment({
+      targetSha: 'target-sha',
+      baseline,
+      getReadback: seq.fn,
+      checkHealth: async () => {
+        healthCalls++;
+        return makeHealth({ rev: 'target-sha' });
+      },
+      now: clock.now,
+      sleep: noSleep,
+    });
+    assert.strictEqual(result.outcome, 'success', 'activating 必須等待到 invocation 結束，不得以舊 deployed_rev 判定失敗');
+    assert.strictEqual(seq.callCount(), 2, 'activating readback 必須繼續 poll');
+    assert.strictEqual(healthCalls, 1, '只有 invocation 結束後才檢查 health');
+    assert.throws(
+      () => assertSystemdReadyForDeploy(makeReadback({ serviceActiveState: 'activating' }), 'activating preflight'),
+      /activating/,
+      'activating 代表前一輪 oneshot 尚在執行，merge/revert 前置檢查必須拒絕',
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // A2：path-triggered invocation failure（result != success）——不逾時、快速失敗，
   //     且絕不能因為「還是查一下 health」而多打一次 health（invocation 本身已經
   //     失敗，後面的檢查在邏輯上不可能成立，不需要真的呼叫）。
